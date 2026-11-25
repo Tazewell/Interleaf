@@ -342,6 +342,10 @@ export function PDFReadingView({
     theme,
     documentId: doc.id,
   };
+  useLayoutEffect(() => {
+    if (state.current.theme.zoom !== "width")
+      state.current.events.zoom?.("width");
+  }, [doc.id]);
   useSentenceMarks(
     root,
     isNativeMode(mode) ? undefined : engine,
@@ -557,7 +561,7 @@ export function PDFReadingView({
   const focusBlock = (
     block: PDFBlock,
     origin: "source" | "translation",
-    onlyOrigin = false,
+    { onlyOrigin = false, keepScale = false } = {},
   ) => {
     if (isNativeMode(mode)) {
       void engine
@@ -576,7 +580,9 @@ export function PDFReadingView({
     // a short original away from its center (or vice versa).
     const source =
       mode !== "translation" && (!onlyOrigin || origin === "source")
-        ? engine?.focusBlock?.(block.id, mode)
+        ? keepScale
+          ? engine?.followBlock?.(anchor, { smooth: false })
+          : engine?.focusBlock?.(block.id, mode)
         : undefined;
     const translated =
       mode !== "source" && (!onlyOrigin || origin === "translation")
@@ -702,7 +708,9 @@ export function PDFReadingView({
     }
     const block = locationBlock(location);
     const completed = block
-      ? focusBlock(block, origin, mode === "parallel" && !syncEnabledRef.current)
+      ? focusBlock(block, origin, {
+          onlyOrigin: mode === "parallel" && !syncEnabledRef.current,
+        })
       : go(location);
     const operation = explicitFocus.current.operation;
     await completed;
@@ -1014,6 +1022,7 @@ export function PDFReadingView({
       return;
     }
     if (previous !== mode && mode === "parallel") {
+      engine.exitBlockFocus?.();
       const block = blocks.find(
         (b) => b.id === (enteringParallel.current ?? reading.current?.blockId),
       );
@@ -1030,6 +1039,7 @@ export function PDFReadingView({
             focusBlock(
               block,
               previous === "translation" ? "translation" : "source",
+              { keepScale: true },
             );
           });
         });
@@ -1352,8 +1362,9 @@ export function PDFReadingView({
     setPopup(undefined);
     setContent(nextContent);
     if (!isNativeMode(mode) && !isNativeMode(value)) onSearchScopeChanged?.();
-    // A half-width source pane needs fit-width; a 100% page would be clipped.
-    if (value === "parallel" || value === "native") events.zoom?.("width");
+    // Fit the source to the new pane before restoring its reading position.
+    if (value === "source" || value === "parallel" || value === "native")
+      events.zoom?.("width");
   };
   const openOriginal = (trigger?: HTMLElement) => {
     if (originalExists) {

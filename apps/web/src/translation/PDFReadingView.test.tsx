@@ -119,7 +119,7 @@ vi.mock("../InterleafView", () => ({
 }));
 import { PDFReadingView } from "./PDFReadingView";
 let root: Root, host: HTMLDivElement;
-const events = { location: vi.fn(), selection: vi.fn() };
+const events = { location: vi.fn(), selection: vi.fn(), zoom: vi.fn() };
 beforeEach(async () => {
   fixture.processing = undefined;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -404,11 +404,21 @@ it("switches modes without recreating the PDF or marking the opposite selection"
   expect(host.querySelector(".translation-document")).toBeNull();
   expect(adapter.destroy).not.toHaveBeenCalled();
 });
-it("restores the page zoom when returning from the parallel view", async () => {
+it("restores fit-width when opening a PDF and switching between source and parallel", async () => {
+  const zoomed = { ...defaultTheme, zoom: 1.8 };
+  await renderView(zoomed, [], [], undefined, "zoomed-doc");
+  expect(events.zoom).toHaveBeenCalledExactlyOnceWith("width");
+  events.zoom.mockClear();
+  await renderView(zoomed, [], [], undefined, "zoomed-doc");
+  expect(events.zoom).not.toHaveBeenCalled();
+
   await click("流式对照");
-  expect(adapter.exitBlockFocus).not.toHaveBeenCalled();
-  await click("原页");
+  expect(events.zoom).toHaveBeenCalledExactlyOnceWith("width");
   expect(adapter.exitBlockFocus).toHaveBeenCalledOnce();
+  events.zoom.mockClear();
+  await click("原页");
+  expect(events.zoom).toHaveBeenCalledExactlyOnceWith("width");
+  expect(adapter.exitBlockFocus).toHaveBeenCalledTimes(2);
 });
 it("keeps the translated selection and navigation metadata without marking the original", async () => {
   const highlights = new Map<string, Set<Range>>();
@@ -478,7 +488,7 @@ it("keeps the translated selection and navigation metadata without marking the o
   document.dispatchEvent(new Event("selectionchange"));
   expect(highlights.has("interleaf-translation-selection")).toBe(false);
 });
-it("focuses the visible middle translation once when entering parallel mode", async () => {
+it("follows the visible middle translation at page width when entering parallel mode", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   await click("译文");
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
@@ -492,16 +502,16 @@ it("focuses the visible middle translation once when entering parallel mode", as
   });
   expect(adapter.followBlock).not.toHaveBeenCalled();
   await click("流式对照");
-  expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
-    "p1-b1",
-    "parallel",
+  expect(adapter.followBlock).toHaveBeenCalledExactlyOnceWith(
+    { blockId: "p1-b1", fraction: 0.5 },
+    { smooth: false },
   );
-  expect(adapter.followBlock).not.toHaveBeenCalled();
+  expect(adapter.focusBlock).not.toHaveBeenCalled();
   await renderView({ ...defaultTheme, translationFontSize: 1.2 });
-  expect(adapter.focusBlock).toHaveBeenCalledTimes(1);
+  expect(adapter.followBlock).toHaveBeenCalledTimes(1);
   await click("译文");
   await click("流式对照");
-  expect(adapter.focusBlock).toHaveBeenCalledTimes(2);
+  expect(adapter.followBlock).toHaveBeenCalledTimes(2);
 });
 
 it("chooses the source viewport's middle block before resizing, even with a stale reading anchor", async () => {
@@ -528,16 +538,19 @@ it("chooses the source viewport's middle block before resizing, even with a stal
   source.append(page);
   host.querySelector(".translation-source")!.append(source);
   await click("流式对照");
-  expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
-    "p1-b2",
-    "parallel",
+  expect(adapter.followBlock).toHaveBeenCalledExactlyOnceWith(
+    { blockId: "p1-b2", fraction: 0.5 },
+    { smooth: false },
   );
   await click("交换原文和译文");
-  expect(adapter.focusBlock).toHaveBeenCalledTimes(1);
+  expect(adapter.followBlock).toHaveBeenCalledTimes(1);
   await click("原页");
   await click("流式对照");
-  expect(adapter.focusBlock).toHaveBeenCalledTimes(2);
-  expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b2", "parallel");
+  expect(adapter.followBlock).toHaveBeenLastCalledWith(
+    { blockId: "p1-b2", fraction: 0.5 },
+    { smooth: false },
+  );
+  expect(adapter.focusBlock).not.toHaveBeenCalled();
 });
 
 it("navigates to the matching bibliography block and restores the translated viewport fraction", async () => {
@@ -1404,9 +1417,12 @@ it.each([false, true])(
       await act(async () => {
         await vi.advanceTimersByTimeAsync(600);
       });
-      expect(adapter.focusBlock).toHaveBeenCalledWith("p1-b2", "parallel");
+      expect(adapter.followBlock).toHaveBeenCalledWith(
+        { blockId: "p1-b2", fraction: 0.5 },
+        { smooth: false },
+      );
       expect(top).toBe(800);
-      expect(adapter.followBlock).not.toHaveBeenCalled();
+      expect(adapter.focusBlock).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
       for (const spy of [rect, height, width, scrollHeight, scroll, setScroll])
@@ -1438,6 +1454,10 @@ it.each(["mode", "wheel"])(
         await vi.advanceTimersByTimeAsync(600);
       });
       expect(adapter.focusBlock).not.toHaveBeenCalled();
+      expect(adapter.followBlock).not.toHaveBeenCalledWith(
+        expect.anything(),
+        { smooth: false },
+      );
     } finally {
       vi.useRealTimers();
     }
