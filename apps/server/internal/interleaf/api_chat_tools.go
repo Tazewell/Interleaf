@@ -354,12 +354,28 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 	if len(in.images()) > 0 {
 		current = nativeInputMessage(current.Content.(string), in, req.Vision)
 	}
-	messages = append(messages, current)
-	a.conversationEvents = append(a.conversationEvents, current)
+	var tools []any
+	if req.Tools {
+		tools = documentAPITools(a.canViewPages)
+	}
+	saved, sent := a.prepareQuoteContext(in.Chat, messages, current, tools)
+	messages = append(messages, sent)
+	a.conversationEvents = append(a.conversationEvents, saved)
 	window := nativeConversation{Messages: messages, ConnectionKey: key, ScopeRevision: a.corpus.Revision}
 	result, err := runNativeLoop(ctx, nativeLoopRequest{Snapshot: nativeSnapshot(c, req), Input: in, Window: window, Tools: documentToolset{a}}, emit)
 	if err != nil {
 		return GenerateResult{}, err
+	}
+	if saved.Content != sent.Content {
+		// Keep the quote and its page excerpts in session history without
+		// resending the complete paper in subsequent turns.
+		for i := len(result.Window.Messages) - 1; i >= 0; i-- {
+			message := &result.Window.Messages[i]
+			if body, ok := message.Content.(string); message.Role == "user" && ok && body == sent.Content {
+				message.Content = saved.Content
+				break
+			}
+		}
 	}
 	a.conversation.Messages = result.Window.Messages
 	a.checkpoints = append(a.checkpoints, result.Window.Checkpoints...)

@@ -93,7 +93,7 @@ func (s *Store) readChatRun(sessionID, runID string) (chatRunRecord, error) {
 	}
 	return run, err
 }
-func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, document Document, service *GenerationService, user Message, images [][]byte, text string) {
+func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, document Document, service *GenerationService, user Message, images [][]byte, text string, attachmentGeneration uint64) {
 	s.chatMu.Lock()
 	sessionID := r.PathValue("session")
 	session, err := s.Store.chatSession(document.ID, sessionID)
@@ -168,7 +168,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 	}
 	s.chatRuns[sessionID] = run
 	s.chatMu.Unlock()
-	chat := &chatInput{server: s, SessionID: sessionID, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation}
+	chat := &chatInput{server: s, SessionID: sessionID, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Attachments: user.Attachments, attachmentGeneration: attachmentGeneration}
 	go func() {
 		defer finish()
 		defer cancel()

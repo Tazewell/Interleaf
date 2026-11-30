@@ -81,6 +81,10 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	}
 	images := [][]byte{}
 	attachments := []ImageAttachment{}
+	var attachmentGeneration uint64
+	if len(ids) > 0 {
+		attachmentGeneration = s.parserGeneration(documentID)
+	}
 	seen := map[string]bool{}
 	size := 0
 	var descriptions strings.Builder
@@ -114,7 +118,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	}
 	if r.PathValue("session") != "" {
 		user := Message{ID: userMessageID, DocumentID: documentID, Role: "user", Content: question, Context: textContext, References: references, Attachments: attachments, ReadingLocation: readingLocation}
-		s.startSessionChat(w, r, document, service, user, images, textContext+descriptions.String())
+		s.startSessionChat(w, r, document, service, user, images, textContext+descriptions.String(), attachmentGeneration)
 		return
 	}
 	if !s.aiMu.TryLock() {
@@ -141,7 +145,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 		fail(w, status, err.Error())
 		return
 	}
-	chat := &chatInput{server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: question, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: readingLocation}
+	chat := &chatInput{server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: question, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: readingLocation, Attachments: user.Attachments, attachmentGeneration: attachmentGeneration}
 	s.streamChat(ctx, cancel, w, documentID, service, AIInput{Prompt: question, Images: images, Chat: chat})
 }
 

@@ -24,6 +24,8 @@ type documentConversation struct {
 	ReadBlocks      []string                `json:"readBlocks,omitempty"`
 	ReadPages       []documentPageImage     `json:"readPages,omitempty"`
 	OverviewVersion string                  `json:"overviewVersion,omitempty"`
+	QuoteRevision   string                  `json:"quoteCorpusRevision,omitempty"`
+	QuoteImagePages []int                   `json:"quoteImagePages,omitempty"`
 	Messages        []toolCompletionMessage `json:"messages,omitempty"`
 	Compactions     int                     `json:"compactions"`
 	NativeThread    string                  `json:"nativeThread,omitempty"`
@@ -46,7 +48,11 @@ func (s *Store) documentConversation(ctx context.Context, documentID, provider, 
 		}
 	}
 	if c.ID == "" || c.ConnectionKey != key {
-		c = documentConversation{ID: id(), ConnectionKey: key}
+		// Model picks can change between an image and the next text question.
+		// Retain the quote position and corpus marker across protocol resets.
+		c = documentConversation{ID: id(), ConnectionKey: key, QuoteRevision: c.QuoteRevision,
+			QuoteImagePages: c.QuoteImagePages,
+			Revision:        c.Revision, PassageCount: c.PassageCount, SourceOffset: c.SourceOffset}
 	}
 	return c, nil
 }
@@ -80,6 +86,10 @@ func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key s
 		c.LastMessageID = ""
 		c.ReadBlocks = nil
 		c.ReadPages = nil
+		if c.QuoteRevision == "" {
+			c.QuoteRevision = c.Revision
+		}
+		c.QuoteImagePages = nil
 		c.SeenSources = map[string]bool{}
 	}
 	c.Revision = a.corpus.Revision
@@ -212,7 +222,7 @@ func (a *documentAgent) commitConversation(ctx context.Context, tx *sql.Tx, mess
 		if e.Revision == a.corpus.Revision {
 			if e.PageImage != nil {
 				c.ReadPages = append(c.ReadPages, *e.PageImage)
-			} else {
+			} else if !a.transientQuoteBlocks[e.BlockID] {
 				c.ReadBlocks = append(c.ReadBlocks, e.BlockID)
 			}
 		}
