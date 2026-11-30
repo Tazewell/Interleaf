@@ -29,7 +29,7 @@ func resolveBabelDOCEngine() (babeldocEngine, error) {
 	}
 	resolved, err := exec.LookPath(executable)
 	if err != nil || !filepath.IsAbs(resolved) || runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(resolved), ".exe") {
-		return babeldocEngine{}, bilingualFailure("未找到本机 pdf2zh_next 版式翻译引擎")
+		return babeldocEngine{}, bilingualFailure("未找到本机翻译引擎")
 	}
 	target, err := filepath.EvalSymlinks(resolved)
 	if err != nil {
