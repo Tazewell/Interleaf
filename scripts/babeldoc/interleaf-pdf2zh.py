@@ -61,10 +61,9 @@ def check_runtime():
                 return 73
             raise
     try:
-        for module in (
-            "cv2", "hyperscan", "onnxruntime", "pymupdf",
-            "babeldoc.format.pdf.high_level", "pdf2zh_next.main",
-        ):
+        # Check the native model and PDF bindings that use the system DLLs.
+        # Starting the full CLI here would delay every confirmed translation.
+        for module in ("onnxruntime", "pymupdf"):
             import_module(module)
     except ImportError as error:
         if "DLL load failed" in str(error):
