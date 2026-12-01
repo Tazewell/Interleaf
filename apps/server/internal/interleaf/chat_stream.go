@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 )
@@ -132,7 +133,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			}
 		}
 	}
-	if in.Chat != nil && len(in.Chat.Attachments) > 0 && s.parserGeneration(documentID) != in.Chat.attachmentGeneration {
+	if in.Chat != nil && slices.ContainsFunc(in.Chat.Attachments, func(image ImageAttachment) bool { return image.Page > 0 }) && s.parserGeneration(documentID) != in.Chat.attachmentGeneration {
 		finalErr = generationError(ErrorProtocol, "原文版面已更新，请重新引用图片")
 		_ = out.send("error", map[string]string{"error": finalErr.Error()})
 		return

@@ -559,9 +559,11 @@ export interface SourceReference {
 }
 export interface ImageAttachment {
   id: string;
+  /** Source PDF page, or zero for an uploaded image. */
   page: number;
   label: string;
   caption?: string;
+  kind?: "upload";
 }
 export interface Message {
   sessionId?: string;

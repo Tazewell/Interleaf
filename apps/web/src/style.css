@@ -1782,6 +1782,10 @@ kbd {
   gap: 8px;
   padding: 2px 0 0;
 }
+.compose-attach {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
 .compose-footer .model-select-trigger {
   width: max-content;
   min-width: 0;
@@ -2739,6 +2743,10 @@ kbd {
   border-radius: 4px;
 }
 .attachment-preview span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 10px;
   color: var(--muted-foreground);
 }

@@ -34,6 +34,7 @@ vi.mock("@interleaf/api", () => ({
     ]),
     blocks: vi.fn(async () => []),
     translations: vi.fn(async () => []),
+    uploadChatImage: vi.fn(),
     translateSelection: vi.fn(async () => ({ text: "便携译文" })),
     annotate: vi.fn(
       async (
@@ -183,6 +184,25 @@ const input = () =>
   host.querySelector<HTMLTextAreaElement>('textarea[aria-label="向 AI 提问"]')!;
 const button = (label: string) =>
   host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+const uploadId = "upload-0123456789abcdef0123456789abcdef";
+function paste(files: File[], itemsOnly = false) {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: {
+      files: itemsOnly ? [] : files,
+      items: itemsOnly ? files.map((file) => ({ getAsFile: () => file })) : [],
+      types: files.length ? ["Files"] : ["text/plain"],
+    },
+  });
+  input().dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+function chooseFiles(picker: HTMLInputElement, files: File[]) {
+  Object.defineProperty(picker, "files", { configurable: true, value: files });
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 async function click(label: string) {
   await act(async () => {
     button(label).click();
@@ -202,6 +222,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   readerRenders = 0;
   useReaderStore.setState({ theme: { ...defaultTheme } });
+  vi.mocked(api.uploadChatImage).mockReset();
   vi.mocked(api.translateSelection)
     .mockReset()
     .mockResolvedValue({ text: "便携译文" });
@@ -757,6 +778,128 @@ it("stages a figure until the reader explicitly sends a question", async () => {
       },
     ],
   });
+});
+
+it("pastes an image into the draft and holds submission until its upload completes", async () => {
+  const file = new File(["png"], "截图.png", { type: "image/png" });
+  let finishUpload!: () => void;
+  vi.mocked(api.uploadChatImage).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishUpload = () =>
+          resolve({ id: uploadId, page: 0, label: file.name, kind: "upload" });
+      }),
+  );
+  await type("Explain the screenshot");
+  await act(async () => expect(paste([])).toBe(false));
+  await act(async () => expect(paste([file], true)).toBe(true));
+
+  expect(api.uploadChatImage).toHaveBeenCalledExactlyOnceWith(
+    doc.id,
+    "conversation",
+    file,
+    expect.any(AbortSignal),
+  );
+  expect(host.textContent).toContain("正在上传图片");
+  expect(button("发送问题").disabled).toBe(true);
+  await act(async () =>
+    input().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    ),
+  );
+  expect(requests).toHaveLength(0);
+  expect(input().value).toBe("Explain the screenshot");
+
+  await act(async () => finishUpload());
+  const renderBlockImage = vi.fn(async () => new Blob());
+  await act(async () => readerReady({ ...adapter, renderBlockImage }, []));
+  await click("查看附件：截图.png");
+  const preview = document.querySelector(".image-preview-dialog img");
+  expect(preview?.getAttribute("src")).toBe(`/images/${uploadId}.png`);
+  expect(renderBlockImage).not.toHaveBeenCalled();
+  await click("发送问题");
+  expect(requests[0]).toMatchObject({
+    prompt: "Explain the screenshot",
+    attachments: [{ id: uploadId, label: "截图.png", kind: "upload" }],
+  });
+});
+
+it("opens the multiple-file picker and shares the four-image limit with document figures", async () => {
+  const picker = host.querySelector<HTMLInputElement>(
+    '.chat-compose input[type="file"]',
+  );
+  expect(picker).not.toBeNull();
+  expect(picker!.multiple).toBe(true);
+  const choose = vi.spyOn(picker!, "click");
+  await click("添加图片");
+  expect(choose).toHaveBeenCalledOnce();
+  const files = Array.from(
+    { length: 4 },
+    (_, i) => new File(["jpeg"], `diagram-${i}.jpg`, { type: "image/jpeg" }),
+  );
+  vi.mocked(api.uploadChatImage).mockImplementation(
+    async (_id, _session, file) => ({
+      id: `upload-${String(files.indexOf(file)).padStart(32, "0")}`,
+      page: 0,
+      label: file.name,
+      kind: "upload",
+    }),
+  );
+  await click("引用图片到 AI 对话");
+  await act(async () => chooseFiles(picker!, files));
+
+  expect(api.uploadChatImage).toHaveBeenCalledTimes(3);
+  expect(host.querySelectorAll(".chat-compose .image-attachment")).toHaveLength(
+    4,
+  );
+  expect(button("查看附件：diagram-2.jpg")).not.toBeNull();
+  expect(button("查看附件：diagram-3.jpg")).toBeNull();
+  expect(host.textContent).toContain("每次最多附加 4 张图片");
+});
+
+it("reports an upload failure while preserving the draft and attached document figure", async () => {
+  const file = new File(["broken"], "damaged.jpg", { type: "image/jpeg" });
+  vi.mocked(api.uploadChatImage).mockRejectedValueOnce(
+    new Error("无法读取图片"),
+  );
+  await type("Keep this draft");
+  await click("引用图片到 AI 对话");
+  await act(async () => {
+    paste([file]);
+  });
+
+  expect(
+    host.querySelector('.chat-compose [role="alert"]')?.textContent,
+  ).toContain("无法读取图片");
+  expect(input().value).toBe("Keep this draft");
+  expect(host.querySelectorAll(".chat-compose .image-attachment")).toHaveLength(
+    1,
+  );
+  expect(button("发送问题").disabled).toBe(false);
+});
+
+it("keeps a late image upload out of another document's draft", async () => {
+  const file = new File(["png"], "previous.png", { type: "image/png" });
+  let finishUpload!: () => void;
+  vi.mocked(api.uploadChatImage).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishUpload = () =>
+          resolve({ id: uploadId, page: 0, label: file.name, kind: "upload" });
+      }),
+  );
+  await act(async () => {
+    paste([file]);
+  });
+  const signal = vi.mocked(api.uploadChatImage).mock.calls[0]?.[3];
+  expect(signal).toBeDefined();
+
+  await act(async () =>
+    root.render(<Harness document={paper({ id: "next-document" })} />),
+  );
+  await act(async () => finishUpload());
+  expect(signal?.aborted).toBe(true);
+  expect(host.querySelector(".chat-compose .image-attachment")).toBeNull();
 });
 
 it("quotes a text selection, focuses the composer and keeps its draft", async () => {

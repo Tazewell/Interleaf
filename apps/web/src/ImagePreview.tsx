@@ -11,6 +11,7 @@ import {
   DialogDescription,
 } from "@interleaf/ui/components/dialog";
 export function imageLabel(image: ImageAttachment) {
+  if (image.kind === "upload") return image.label || "上传的图片";
   const kind = /formula|equation/.test(image.label)
     ? "公式"
     : /table/.test(image.label)

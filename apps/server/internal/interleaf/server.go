@@ -216,6 +216,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/session", s.chatAnswerSession)
 	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/sources/{source}", s.validateChatEvidence)
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
+	mux.HandleFunc("POST /api/documents/{id}/chat-images", s.uploadChatImage)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions", s.listChatSessions)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions", s.createChatSession)
 	mux.HandleFunc("PATCH /api/documents/{id}/chat-sessions/{session}", s.updateChatSession)
@@ -897,14 +898,20 @@ func (s *Server) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("resource")
+	if strings.HasPrefix(name, "assets/") && strings.HasSuffix(name, ".png") {
+		imageID := strings.TrimSuffix(strings.TrimPrefix(name, "assets/"), ".png")
+		if uploaded := chatImageUploadID.MatchString(imageID); uploaded || d.Type == "pdf" {
+			if uploaded && d.DeletedAt != "" {
+				fail(w, http.StatusNotFound, "文档已不可用")
+				return
+			}
+			s.serveChatImage(w, r, d.ID, imageID)
+			return
+		}
+	}
 	if d.Type == "pdf" {
 		if name == "snapshot.html" {
 			s.connectorSnapshot(w, r, d.ID)
-			return
-		}
-		if strings.HasPrefix(name, "assets/") && strings.HasSuffix(name, ".png") {
-			blockID := strings.TrimSuffix(strings.TrimPrefix(name, "assets/"), ".png")
-			s.blockImage(w, r, d.ID, blockID)
 			return
 		}
 		if name != "original.pdf" {

@@ -3416,6 +3416,90 @@
                 ],
             },
         },
+      "/api/documents/{id}/chat-images":
+        {
+          "post":
+            {
+              "description": "Store a local image for use by ID in the specified document chat session. The stored image is served as PNG from the document's authenticated publication assets.",
+              "parameters":
+                [
+                  {
+                    "in": "path",
+                    "name": "id",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                  {
+                    "in": "query",
+                    "name": "session",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                  {
+                    "in": "query",
+                    "name": "name",
+                    "schema": { "type": "string" },
+                  },
+                ],
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "image/png":
+                        { "schema": { "type": "string", "format": "binary" } },
+                      "image/jpeg":
+                        { "schema": { "type": "string", "format": "binary" } },
+                    },
+                },
+              "responses":
+                {
+                  "201":
+                    {
+                      "description": "Image stored; use its ID in the chat request attachments.",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "required": ["id", "page", "label", "kind"],
+                                  "properties":
+                                    {
+                                      "id":
+                                        {
+                                          "type": "string",
+                                          "pattern": "^upload-[a-f0-9]{32}$",
+                                        },
+                                      "page":
+                                        { "type": "integer", "enum": [0] },
+                                      "label": { "type": "string" },
+                                      "kind":
+                                        {
+                                          "type": "string",
+                                          "enum": ["upload"],
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
       "/api/documents/{id}/chat":
         {
           "post":

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,6 +20,13 @@ type ImageAttachment struct {
 	Page    int    `json:"page"`
 	Label   string `json:"label"`
 	Caption string `json:"caption,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+}
+
+type chatImage struct {
+	attachment ImageAttachment
+	data       []byte
+	text       string
 }
 
 func (s *Server) readBlockImage(documentID, blockID string) (PDFBlock, []byte, error) {
@@ -43,27 +51,46 @@ func (s *Server) readBlockImage(documentID, blockID string) (PDFBlock, []byte, e
 			return block, nil, errors.New("图片附件不可读")
 		}
 		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
-		if err != nil || len(data) > 16<<20 {
+		data, err := io.ReadAll(io.LimitReader(file, maxChatImageBytes+1))
+		if err != nil || len(data) > maxChatImageBytes {
 			return block, nil, errors.New("图片附件过大或不可读")
 		}
 		config, err := png.DecodeConfig(bytes.NewReader(data))
-		if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 32_000_000 {
+		if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > maxChatImagePixels/config.Height {
 			return block, nil, errors.New("图片附件格式无效")
 		}
 		return block, data, nil
 	}
 	return PDFBlock{}, nil, errors.New("这份文档中没有此图片")
 }
-func (s *Server) blockImage(w http.ResponseWriter, r *http.Request, documentID, blockID string) {
-	_, data, err := s.readBlockImage(documentID, blockID)
+
+// The capability-authenticated preview passes a nil session. Chat input and
+// history replays must always supply their session, even for a legacy request.
+func (s *Server) readChatImage(ctx context.Context, documentID, imageID string, sessionID *string) (chatImage, error) {
+	if chatImageUploadID.MatchString(imageID) {
+		image := chatImage{attachment: ImageAttachment{ID: imageID, Kind: "upload"}}
+		if err := s.Store.DB.QueryRowContext(ctx, `SELECT i.label,i.data FROM chat_images i JOIN chat_sessions c ON c.id=i.session_id
+			WHERE i.id=? AND c.document_id=? AND i.session_id=COALESCE(?,i.session_id)`, imageID, documentID, sessionID).Scan(&image.attachment.Label, &image.data); err != nil {
+			return chatImage{}, errors.New("这份文档中没有此图片附件")
+		}
+		return image, nil
+	}
+	block, data, err := s.readBlockImage(documentID, imageID)
+	if err != nil {
+		return chatImage{}, err
+	}
+	return chatImage{attachment: ImageAttachment{ID: block.ID, Page: block.Page, Label: block.Label, Caption: block.Caption}, data: data, text: block.Text}, nil
+}
+
+func (s *Server) serveChatImage(w http.ResponseWriter, r *http.Request, documentID, imageID string) {
+	image, err := s.readChatImage(r.Context(), documentID, imageID, nil)
 	if err != nil {
 		fail(w, 404, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "private, no-cache")
-	http.ServeContent(w, r, blockID+".png", time.Time{}, bytes.NewReader(data))
+	http.ServeContent(w, r, imageID+".png", time.Time{}, bytes.NewReader(image.data))
 }
 func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string) {
 	documentID := document.ID
@@ -82,30 +109,33 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	images := [][]byte{}
 	attachments := []ImageAttachment{}
 	var attachmentGeneration uint64
-	if len(ids) > 0 {
+	if slices.ContainsFunc(ids, blockIDPattern.MatchString) {
 		attachmentGeneration = s.parserGeneration(documentID)
 	}
 	seen := map[string]bool{}
 	size := 0
+	sessionID := r.PathValue("session")
 	var descriptions strings.Builder
 	for _, id := range ids {
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		block, data, err := s.readBlockImage(documentID, id)
+		image, err := s.readChatImage(r.Context(), documentID, id, &sessionID)
 		if err != nil {
 			fail(w, 400, err.Error())
 			return
 		}
-		size += len(data)
+		size += len(image.data)
 		if size > 32<<20 {
 			fail(w, 400, "图片附件总大小超过限制")
 			return
 		}
-		images = append(images, data)
-		attachments = append(attachments, ImageAttachment{ID: block.ID, Page: block.Page, Label: block.Label, Caption: block.Caption})
-		fmt.Fprintf(&descriptions, "\n附件 %d · 第 %d 页 · %s\n%s\n%s\n", len(images), block.Page, block.Label, block.Caption, block.Text)
+		images = append(images, image.data)
+		attachments = append(attachments, image.attachment)
+		if image.attachment.Page > 0 {
+			fmt.Fprintf(&descriptions, "\n附件 %d · 第 %d 页 · %s\n%s\n%s\n", len(images), image.attachment.Page, image.attachment.Label, image.attachment.Caption, image.text)
+		}
 	}
 	role := taskChat
 	if len(images) > 0 {

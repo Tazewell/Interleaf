@@ -38,6 +38,7 @@ import {
   Note as StickyNote,
   Square,
   PaperPlaneTilt,
+  Paperclip,
   Quotes as Quote,
   TextAa,
   HighlighterCircle as Highlighter,
@@ -153,6 +154,9 @@ import { Toggle } from "@interleaf/ui/components/toggle";
 import { TranslationFontControls } from "./TranslationFontControls";
 
 const maxDraftQuotes = 6;
+const maxDraftImages = 4;
+const chatImageTypes = ["image/png", "image/jpeg"];
+const chatImageLimit = `每次最多附加 ${maxDraftImages} 张图片`;
 
 function IconButton({
   label,
@@ -580,6 +584,14 @@ export function Workspace({
   const [quotes, setQuotes] = useState<ReaderSelection[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [previewImage, setPreviewImage] = useState<ImageAttachment>();
+  const [uploadingImages, setUploadingImages] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState("");
+  const imageInput = useRef<HTMLInputElement>(null);
+  const imageUpload = useRef<{
+    key: string;
+    controller: AbortController;
+    slots: number;
+  } | null>(null);
   const composeInput = useRef<HTMLTextAreaElement>(null);
   const openChatSettings = (section: SettingsTarget["section"]) =>
     onSettings({ section, returnFocus: composeInput.current });
@@ -592,6 +604,16 @@ export function Workspace({
   const composerValue = useRef({ prompt, quotes, images });
   composerValue.current = { prompt, quotes, images };
   const composerKey = `${doc.id}:${currentSession?.id ?? ""}`;
+  useLayoutEffect(() => {
+    setUploadingImages(false);
+    setImageUploadError("");
+    return () => {
+      if (imageUpload.current?.key === composerKey) {
+        imageUpload.current.controller.abort();
+        imageUpload.current = null;
+      }
+    };
+  }, [composerKey]);
   useEffect(() => {
     const saved = composerDrafts.current.get(composerKey);
     setPrompt(saved?.prompt ?? "");
@@ -1082,13 +1104,66 @@ export function Workspace({
   const addQuote = () => {
     if (activeSelection) quoteToChat(activeSelection);
   };
+  const uploadDraftImages = async (files: File[]) => {
+    if (!files.length || !currentSession) return;
+    if (imageUpload.current) {
+      toast.info("图片正在上传，请稍后再粘贴");
+      return;
+    }
+    const supported = files.filter((file) =>
+      chatImageTypes.includes(file.type),
+    );
+    const queued = supported.slice(0, maxDraftImages - images.length);
+    const problems: string[] = [];
+    if (supported.length !== files.length)
+      problems.push("仅支持 PNG 和 JPEG 图片");
+    if (queued.length !== supported.length) problems.push(chatImageLimit);
+    setImageUploadError(problems.join("。"));
+    if (!queued.length) return;
+
+    const controller = new AbortController();
+    imageUpload.current = {
+      key: composerKey,
+      controller,
+      slots: queued.length,
+    };
+    setUploadingImages(true);
+    const uploaded: ImageAttachment[] = [];
+    for (const file of queued) {
+      try {
+        uploaded.push(
+          await api.uploadChatImage(
+            doc.id,
+            currentSession.id,
+            file,
+            controller.signal,
+          ),
+        );
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "图片上传失败";
+        problems.push(`${file.name}：${detail}`);
+      }
+      if (controller.signal.aborted) return;
+    }
+    setImages((current) => [...current, ...uploaded].slice(0, maxDraftImages));
+    imageUpload.current = null;
+    setUploadingImages(false);
+    setImageUploadError(problems.join("。"));
+  };
   const send = async (
     question = prompt,
     selected = quotes,
     useSection = false,
     attachments = images,
   ) => {
-    if (abort.current || session.getSnapshot().busy || aiModelSaving) return;
+    if (
+      abort.current ||
+      imageUpload.current ||
+      uploadingImages ||
+      session.getSnapshot().busy ||
+      aiModelSaving
+    )
+      return;
     if (!question.trim()) return;
     cancelAnswerNavigation();
     if (!provider) {
@@ -1114,7 +1189,12 @@ export function Workspace({
         attachments.length > 0,
       );
       const { context } = captured;
-      if (controller.signal.aborted || session.getSnapshot().busy) return;
+      if (
+        controller.signal.aborted ||
+        imageUpload.current ||
+        session.getSnapshot().busy
+      )
+        return;
       const response = session.send({
         provider,
         prompt: question,
@@ -1151,7 +1231,12 @@ export function Workspace({
   };
   const regenerate = async () => {
     const current = useReaderStore.getState();
-    if (abort.current || session.getSnapshot().busy || current.aiModelSaving)
+    if (
+      abort.current ||
+      imageUpload.current ||
+      session.getSnapshot().busy ||
+      current.aiModelSaving
+    )
       return;
     if (!provider) {
       openChatSettings("connection");
@@ -1206,8 +1291,8 @@ export function Workspace({
     setRightTab("ai");
     requestAnimationFrame(() => composeInput.current?.focus());
     if (images.some((item) => item.id === image.id)) return;
-    if (images.length >= 4) {
-      toast.info("每次最多附加 4 张图片");
+    if (images.length + (imageUpload.current?.slots ?? 0) >= maxDraftImages) {
+      toast.info(chatImageLimit);
       return;
     }
     setImages((current) => [...current, image]);
@@ -2048,7 +2133,9 @@ export function Workspace({
                   focusAnswerId={focusAnswerId}
                   onAnswerFocused={clearAnswerTarget}
                   onRegenerate={() => void regenerate()}
-                  regenerateDisabled={aiModelSaving || sending}
+                  regenerateDisabled={
+                    aiModelSaving || sending || uploadingImages
+                  }
                   renderAnswer={(message, content) => (
                     <SourceReferences
                       key={message.id}
@@ -2077,7 +2164,7 @@ export function Workspace({
                           variant="ghost"
                           size="sm"
                           className="suggestion"
-                          disabled={!adapter}
+                          disabled={!adapter || uploadingImages}
                           onClick={() =>
                             void send(
                               doc.type === "epub"
@@ -2104,7 +2191,7 @@ export function Workspace({
                           variant="ghost"
                           size="sm"
                           className="suggestion"
-                          disabled={!adapter}
+                          disabled={!adapter || uploadingImages}
                           onClick={() =>
                             void send(
                               "请找出当前内容的核心概念，并用简明的语言解释。",
@@ -2203,6 +2290,19 @@ export function Workspace({
                     </p>
                   )}
                   {!!images.length && imageAttachments(images, true)}
+                  {uploadingImages && (
+                    <p className="chat-status" role="status">
+                      正在上传图片…
+                    </p>
+                  )}
+                  {imageUploadError && (
+                    <p
+                      className="break-words text-xs leading-relaxed text-destructive"
+                      role="alert"
+                    >
+                      {imageUploadError}
+                    </p>
+                  )}
                   <Textarea
                     ref={composeInput}
                     rows={2}
@@ -2210,6 +2310,24 @@ export function Workspace({
                     placeholder="问一个问题，或引用选中的文字…"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
+                    onPaste={(e) => {
+                      const clipboard = e.clipboardData;
+                      const files = Array.from(clipboard.files);
+                      const pastedImages = (
+                        files.length
+                          ? files
+                          : Array.from(clipboard.items, (item) =>
+                              item.getAsFile(),
+                            )
+                      ).filter(
+                        (file): file is File =>
+                          !!file?.type.startsWith("image/"),
+                      );
+                      if (!currentSession || !pastedImages.length) return;
+                      if (!clipboard.types.includes("text/plain"))
+                        e.preventDefault();
+                      void uploadDraftImages(pastedImages);
+                    }}
                     onKeyDown={(e) => {
                       if (
                         e.key === "Enter" &&
@@ -2221,6 +2339,19 @@ export function Workspace({
                         e.preventDefault();
                         if (!e.repeat && adapter && !sending) void send();
                       }
+                    }}
+                  />
+                  <input
+                    key={composerKey}
+                    ref={imageInput}
+                    type="file"
+                    accept={chatImageTypes.join(",")}
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                      const files = Array.from(e.currentTarget.files ?? []);
+                      e.currentTarget.value = "";
+                      void uploadDraftImages(files);
                     }}
                   />
                   <div className="compose-footer">
@@ -2240,6 +2371,17 @@ export function Workspace({
                         配置 AI 连接
                       </Button>
                     )}
+                    <Button
+                      className="compose-attach"
+                      variant="ghost"
+                      size="icon-sm"
+                      title="添加图片"
+                      aria-label="添加图片"
+                      disabled={!currentSession || uploadingImages}
+                      onClick={() => imageInput.current?.click()}
+                    >
+                      <Paperclip size={15} />
+                    </Button>
                     {sending ? (
                       <Button
                         size="icon-sm"
@@ -2263,6 +2405,7 @@ export function Workspace({
                         disabled={
                           !adapter ||
                           aiModelSaving ||
+                          uploadingImages ||
                           !provider ||
                           !prompt.trim()
                         }
@@ -2335,7 +2478,9 @@ export function Workspace({
           key={previewImage.id}
           documentId={doc.id}
           image={previewImage}
-          renderImage={renderBlockImage}
+          renderImage={
+            previewImage.kind === "upload" ? undefined : renderBlockImage
+          }
           onClose={() => setPreviewImage(undefined)}
         />
       )}

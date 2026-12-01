@@ -36,6 +36,7 @@ import type {
   SourceReference,
   Processing,
   ProcessingUsage,
+  ImageAttachment,
   PDFBlock,
   LibraryMode,
   LibraryPreferences,
@@ -705,6 +706,21 @@ export const api = {
   search: (id: string, query: string) =>
     request<SearchResult[]>(
       `/api/documents/${id}/search?q=${encodeURIComponent(query)}`,
+    ),
+  uploadChatImage: (
+    id: string,
+    session: string,
+    file: File,
+    signal?: AbortSignal,
+  ) =>
+    request<ImageAttachment>(
+      `/api/documents/${encodeURIComponent(id)}/chat-images?${new URLSearchParams({ session, name: file.name })}`,
+      {
+        method: "POST",
+        body: file,
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        signal,
+      },
     ),
   messages: (id: string, signal?: AbortSignal) =>
     request<Message[]>(`/api/documents/${id}/messages`, { signal }),

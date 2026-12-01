@@ -54,9 +54,9 @@ func (a *documentAgent) recordQuoteContext(context quoteContext, transient bool)
 	}
 }
 
-func (a *documentAgent) quotedImagePages(chat *chatInput) []int {
-	if len(chat.Attachments) > 0 {
-		return attachmentPages(chat.Attachments)
+func (a *documentAgent) quotedImagePages(currentPages []int, history []Message) []int {
+	if len(currentPages) > 0 {
+		return currentPages
 	}
 	c := a.conversation
 	if c.QuoteRevision == a.corpus.Revision {
@@ -64,9 +64,11 @@ func (a *documentAgent) quotedImagePages(chat *chatInput) []int {
 	}
 	// Older conversations retain the attachment locations in the transcript.
 	if c.QuoteRevision == "" && a.committedConversation.Revision == a.corpus.Revision {
-		for i := len(chat.History) - 1; i >= 0; i-- {
-			if m := chat.History[i]; m.Role == "user" && len(m.Attachments) > 0 {
-				return attachmentPages(m.Attachments)
+		for i := len(history) - 1; i >= 0; i-- {
+			if m := history[i]; m.Role == "user" {
+				if pages := attachmentPages(m.Attachments); len(pages) > 0 {
+					return pages
+				}
 			}
 		}
 	}
@@ -91,7 +93,8 @@ func attachmentPages(attachments []ImageAttachment) []int {
 func (a *documentAgent) prepareQuoteContext(chat *chatInput, messages []toolCompletionMessage, current toolCompletionMessage, tools []any) (saved, sent toolCompletionMessage) {
 	saved = current
 	prompt := current.Content.(string)
-	pages := a.quotedImagePages(chat)
+	currentPages := attachmentPages(chat.Attachments)
+	pages := a.quotedImagePages(currentPages, chat.History)
 	c := a.conversation
 	c.QuoteImagePages = pages
 	if len(pages) > 0 {
@@ -127,7 +130,7 @@ func (a *documentAgent) prepareQuoteContext(chat *chatInput, messages []toolComp
 		}
 	}
 	sent = saved
-	hasQuote := len(chat.Attachments) > 0 || strings.TrimSpace(chat.CurrentText) != ""
+	hasQuote := len(currentPages) > 0 || strings.TrimSpace(chat.CurrentText) != ""
 	if !hasQuote || c.QuoteRevision == a.corpus.Revision {
 		return saved, sent
 	}
