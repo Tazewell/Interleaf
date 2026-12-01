@@ -434,20 +434,20 @@ it("shows only the measured percentage beside the reader progress bar", async ()
   };
   await render("translation-only", [], true, "babeldoc");
   expect(bar()?.getAttribute("aria-valuenow")).toBe("42");
-  expect(bar()?.getAttribute("aria-label")).toBe("原版翻译进度");
+  expect(bar()?.getAttribute("aria-label")).toBe("保留版式翻译进度");
   expect(percent()?.textContent).toBe("42%");
   expect(host.textContent).not.toMatch(/正在生成|正在翻译|已用|预计剩余/);
   expect(host.textContent).toContain("使用流式译文");
   fixture.state.job = { status: "failed", stage: "layout" };
   fixture.state.busy = false;
-  fixture.state.error = "原版翻译失败";
+  fixture.state.error = "保留版式翻译失败";
   await render("translation-only", [], true, "babeldoc");
   expect(bar()).toBeNull();
-  expect(host.textContent).toContain("原版翻译失败");
+  expect(host.textContent).toContain("保留版式翻译失败");
 });
 
 it("explains background work only after original-layout translation is accepted", async () => {
-  const hint = () => host.textContent?.includes("原版翻译会在后台继续");
+  const hint = () => host.textContent?.includes("保留版式翻译会在后台继续");
   await render("side-by-side", [], true, "babeldoc");
   expect(hint()).toBe(false);
 
@@ -587,7 +587,7 @@ it("offers to reconnect when polling fails during translation", async () => {
     await render("side-by-side", [], true, "babeldoc");
     await act(async () => vi.advanceTimersByTimeAsync(750));
     expect(host.textContent).toContain("暂无法获取进度");
-    expect(host.textContent).not.toContain("原版翻译失败");
+    expect(host.textContent).not.toContain("保留版式翻译失败");
     const retry = [...host.querySelectorAll("button")].find(
       (button) => button.textContent === "重试",
     );

@@ -1589,10 +1589,10 @@ export function PDFReadingView({
                 )}
                 {originalExists && (
                   <div className="pdf-translation-task">
-                    <h3>原版译文</h3>
+                    <h3>保留版式翻译</h3>
                     {original.busy && (
                       <ReadingTranslationProgress
-                        label="原版翻译进度"
+                        label="保留版式翻译进度"
                         percent={original.job?.progress?.percent}
                         compact
                       />
@@ -1607,7 +1607,7 @@ export function PDFReadingView({
                           close();
                         }}
                       >
-                        {originalReady ? "查看原版译文" : "查看生成状态"}
+                        {originalReady ? "查看保留版式译文" : "查看生成状态"}
                       </Button>
                       {original.busy && original.job && (
                         <Button
@@ -1890,9 +1890,9 @@ export function PDFReadingView({
                     flowNeedsConnection={translationSetup?.connectionRequired}
                     originalLabel={
                       originalReady
-                        ? "查看原版译文"
+                        ? "查看保留版式译文"
                         : originalExists
-                          ? "查看原版翻译状态"
+                          ? "查看保留版式翻译状态"
                           : undefined
                     }
                   />

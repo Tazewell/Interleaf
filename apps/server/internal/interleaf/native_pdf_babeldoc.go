@@ -53,10 +53,10 @@ func (s *Server) babeldocReadingSnapshot(documentID string) (*nativeReadingSnaps
 	stored, err := s.readNativeAIConfig()
 	s.configMu.Unlock()
 	if err != nil || stored.Config.NeedsConfiguration != "" || stored.Connection.URL == "" {
-		return nil, bilingualFailure("请先在 AI 设置中配置用于 BabelDOC 的翻译连接与模型")
+		return nil, bilingualFailure("请先在 AI 设置中配置翻译连接与模型")
 	}
 	if stored.Connection.Protocol != "openai" || validateAPIURL(stored.Connection.URL) != nil {
-		return nil, bilingualFailure("BabelDOC 原版式需要使用 OpenAI 兼容的翻译连接")
+		return nil, bilingualFailure("保留版式翻译需要使用 OpenAI 兼容的翻译连接")
 	}
 	model := strings.TrimSpace(stored.Config.Models[taskTranslation])
 	if model == "" {
@@ -124,7 +124,7 @@ func (s *Server) runBabelDOCReading(j *nativeReadingJob, v *nativeReadingSnapsho
 	}
 	report, err := babeldocReadingReport(b.ctx, v.original, pdf)
 	if err != nil {
-		return bilingualFailure("BabelDOC 译文无法验证为与原文逐页对齐的 PDF，请重试或切换排版")
+		return bilingualFailure("译文 PDF 与原文页面无法对齐，请重试或切换排版")
 	}
 	if err = os.RemoveAll(work); err != nil {
 		return err
@@ -140,7 +140,7 @@ func (s *Server) publishCheckedBabelDOCReading(j *nativeReadingJob, v *nativeRea
 	j.mu.Unlock()
 	if err := checkBabelDOCReadingContent(j.source.ctx, j.source.work, v.original, pdf, len(report.Pages)); err != nil {
 		if errors.Is(err, errBabelDOCUntranslated) {
-			return bilingualFailure("原版翻译失败：生成的 PDF 大部分仍是原文")
+			return bilingualFailure("保留版式翻译失败，生成的 PDF 大部分仍是原文")
 		}
 		return err
 	}
