@@ -12,7 +12,7 @@ import { SlidingTabsList } from "../controls/SlidingTabsList";
 export type PDFReadingContent = "source" | "parallel" | "translation";
 export type PDFReadingFormat = "flow" | "babeldoc";
 const translatedFormats = [
-  { value: "babeldoc", label: "原版翻译排版", icon: FileText },
+  { value: "babeldoc", label: "保留版式翻译", icon: FileText },
   { value: "flow", label: "流式翻译排版", icon: TextAlignLeft },
 ] as const;
 

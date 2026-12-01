@@ -103,7 +103,11 @@ export function NativePDFReadingView({
   const single = layout === "translation-only";
   const View = single ? InterleafView : NativePDFPanes;
   const layoutLabel = single ? "原版式译文" : "原版式对照";
-  const label = engine ? (single ? "原版译文" : "原版对照") : layoutLabel;
+  const label = engine
+    ? single
+      ? "保留版式译文"
+      : "保留版式对照"
+    : layoutLabel;
   const flowLabel = single ? "流式译文" : "流式对照";
   const cacheKey = metadata?.cacheKey;
   const viewToken = useMemo(() => Symbol(), [doc.id, layout, cacheKey]);
@@ -254,7 +258,7 @@ export function NativePDFReadingView({
           {busy &&
             (engine ? (
               <ReadingTranslationProgress
-                label="原版翻译进度"
+                label="保留版式翻译进度"
                 percent={job?.progress?.percent}
               />
             ) : (
@@ -299,7 +303,7 @@ export function NativePDFReadingView({
           </div>
           {engine && busy && job?.id && !cancelling && (
             <p className="native-pdf-background-hint">
-              原版翻译会在后台继续，可以切换页面或先用流式翻译排版。
+              保留版式翻译会在后台继续，可以切换页面或先用流式翻译排版。
             </p>
           )}
         </div>

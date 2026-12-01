@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { cp, mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stageBabelDOCRuntime } from "./babeldoc-bundle.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const desktop = join(root, "apps/desktop");
@@ -20,11 +21,11 @@ if (
   );
 const pnpm = process.env.npm_execpath;
 if (!pnpm) throw new Error("Run with pnpm package or pnpm package:dir.");
-function run(command, args, cwd = root) {
+function run(command, args, cwd = root, env = process.env) {
   const result = spawnSync(command, args, {
     cwd,
     stdio: "inherit",
-    env: process.env,
+    env,
   });
   if (result.error) throw result.error;
   if (result.status !== 0)
@@ -42,6 +43,9 @@ if (process.env.RELEASE_TAG && process.env.RELEASE_TAG !== `v${app.version}`)
 run(process.execPath, [pnpm, "build"]);
 await rm(staging, { recursive: true, force: true });
 await mkdir(staging, { recursive: true });
+if (process.platform === "win32") {
+  await stageBabelDOCRuntime(join(staging, "babeldoc"), run);
+}
 run(process.execPath, [
   pnpm,
   "--filter",

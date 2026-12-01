@@ -459,7 +459,7 @@ func (s *Server) createNativeReading(w http.ResponseWriter, r *http.Request) {
 		var public *bilingualError
 		message := "请先完成原文和版面解析后重试"
 		if engine == nativeReadingBabelDOC {
-			message = "无法读取用于 BabelDOC 翻译的 PDF"
+			message = "无法读取要翻译的 PDF"
 			if errors.As(e, &public) {
 				message = public.message
 			}

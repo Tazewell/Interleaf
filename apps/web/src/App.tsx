@@ -131,7 +131,7 @@ export function App() {
         const id = `babeldoc:${documentId}`;
         const { documents } = useReaderStore.getState();
         if (!documents.some((document) => document.id === documentId)) return;
-        toast.success("原版译文已就绪", {
+        toast.success("保留版式译文已就绪", {
           id,
           duration: 8000,
           closeButton: true,

@@ -3,12 +3,86 @@ package interleaf
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestBabelDOCFindsPackagedEngineWithoutPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("bundled engine is shipped with the Windows installer")
+	}
+	if want := os.Getenv("INTERLEAF_TEST_PACKAGED_BABELDOC"); want != "" {
+		engine, err := resolveBabelDOCEngine()
+		if want == "missing" {
+			if err == nil || err.Error() != "未找到本机翻译引擎" {
+				t.Fatalf("partial bundle should report a missing engine: %+v, %v", engine, err)
+			}
+		} else if err != nil || filepath.Base(engine.executable) != want ||
+			(want == "python.exe" && filepath.Base(engine.launcher) != "interleaf-pdf2zh.py") {
+			t.Fatalf("could not locate %s: %+v, %v", want, engine, err)
+		}
+		return
+	}
+
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	bundle := filepath.Join(root, "babeldoc")
+	for _, dir := range []string{bin, bundle} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := filepath.Join(bin, "interleaf-server.exe")
+	if err = os.WriteFile(server, body, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mainModule := filepath.Join(bundle, "Lib", "site-packages", "pdf2zh_next", "main.py")
+	babeldocModule := filepath.Join(bundle, "Lib", "site-packages", "babeldoc", "__init__.py")
+	for _, file := range []string{filepath.Join(bundle, "python.exe"), filepath.Join(bundle, "interleaf-pdf2zh.py"), mainModule, babeldocModule} {
+		if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(file, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(babeldocExecutableEnv, "")
+	t.Setenv("PATH", root)
+	check := func(want string) {
+		t.Helper()
+		t.Setenv("INTERLEAF_TEST_PACKAGED_BABELDOC", want)
+		cmd := exec.CommandContext(t.Context(), server, "-test.run=^TestBabelDOCFindsPackagedEngineWithoutPath$")
+		cmd.Dir = bin
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("packaged engine lookup failed: %v\n%s", err, output)
+		}
+	}
+	check("python.exe")
+	override := filepath.Join(root, "pdf2zh_next.exe")
+	if err = os.WriteFile(override, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("pdf2zh_next.exe")
+	if err = os.Remove(override); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(mainModule); err != nil {
+		t.Fatal(err)
+	}
+	check("missing")
+}
 
 func TestBabelDOCExecutableRevisionIncludesInstalledDependencies(t *testing.T) {
 	root := t.TempDir()

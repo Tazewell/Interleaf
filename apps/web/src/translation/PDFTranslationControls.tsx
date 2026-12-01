@@ -70,7 +70,7 @@ export function PDFTranslationChooser({
           >
             <FileText aria-hidden="true" />
             <span>
-              <strong>{originalLabel ?? "生成原版译文"}</strong>
+              <strong>{originalLabel ?? "保留版式翻译"}</strong>
               <small>
                 {originalLabel
                   ? "保留原页布局与图表位置。"
@@ -104,9 +104,9 @@ export function PDFOriginalConfirmation({
         finalFocus={() => (returnFocus?.isConnected ? returnFocus : undefined)}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>生成原版译文？</AlertDialogTitle>
+          <AlertDialogTitle>开始保留版式翻译？</AlertDialogTitle>
           <AlertDialogDescription>
-            原版译文需要单独生成，会保留原文版面和图表位置。耗时取决于论文长度和模型响应，可能需要等几分钟。等待期间可以继续阅读。
+            将生成一份保留原文版面和图表位置的译文。耗时取决于论文长度和模型响应，可能需要等几分钟。等待期间可以继续阅读。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -206,13 +206,15 @@ export function PDFOriginalPending({
     <div className="native-pdf-state pdf-original-pending">
       {busy && (
         <ReadingTranslationProgress
-          label="原版翻译进度"
+          label="保留版式翻译进度"
           percent={job?.progress?.percent}
         />
       )}
       {(!busy || error) && (
         <p role="status" title={progressUnavailable ? error : undefined}>
-          {progressUnavailable ? "暂无法获取进度" : error || "原版译文暂不可用"}
+          {progressUnavailable
+            ? "暂无法获取进度"
+            : error || "保留版式译文暂不可用"}
         </p>
       )}
       <div className="native-pdf-state-actions">

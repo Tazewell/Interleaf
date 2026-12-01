@@ -43,7 +43,7 @@ it("offers separate entry points and describes the wait before original generati
   );
   const [flow, original] = Array.from(host.querySelectorAll("button"));
   expect(flow.textContent).toContain("开始流式翻译");
-  expect(original.textContent).toContain("生成原版译文");
+  expect(original.textContent).toContain("保留版式翻译");
   await act(async () => original.click());
   expect(onOriginal).toHaveBeenCalledWith(original);
   expect(onFlow).not.toHaveBeenCalled();
@@ -57,6 +57,7 @@ it("offers separate entry points and describes the wait before original generati
     ),
   );
   const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain("开始保留版式翻译？");
   expect(dialog?.textContent).toContain("可能需要等几分钟");
   expect(dialog?.textContent).toContain("等待期间可以继续阅读");
   expect(onConfirm).not.toHaveBeenCalled();

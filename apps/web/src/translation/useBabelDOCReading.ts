@@ -113,7 +113,7 @@ function accept(
     ...idle,
     job: job ?? undefined,
     busy,
-    error: job?.status === "failed" ? job.error || "原版翻译失败，请重试" : "",
+    error: job?.status === "failed" ? job.error || "保留版式翻译失败，请重试" : "",
   });
   if (busy) poll(documentId, task, job);
   else task.request = undefined;
@@ -127,7 +127,7 @@ function reject(task: Task, controller: AbortController, error: unknown) {
     checking: false,
     busy: false,
     cancelling: false,
-    error: error instanceof Error ? error.message : "暂时无法获取原版翻译状态",
+    error: error instanceof Error ? error.message : "暂时无法获取保留版式翻译状态",
   });
 }
 

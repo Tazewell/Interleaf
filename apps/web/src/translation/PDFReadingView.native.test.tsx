@@ -188,7 +188,7 @@ async function click(label: "原页" | "流式对照" | "对照" | "译文") {
     host,
     label === "原页" ? "原文" : label === "译文" ? "译文" : "对照",
   );
-  if (label === "对照") await choosePDFFormat(host, "原版翻译排版");
+  if (label === "对照") await choosePDFFormat(host, "保留版式翻译");
   if (label === "流式对照") await choosePDFFormat(host, "流式翻译排版");
 }
 beforeEach(async () => {
@@ -215,6 +215,7 @@ beforeEach(async () => {
   vi.mocked(api.createNativePDFReading).mockImplementation(async (id) =>
     readyOriginal(id),
   );
+  vi.mocked(api.nativePDFReading).mockReset();
   fixture.native.getLocation.mockReturnValue({ type: "pdf", page: 5 });
   fixture.nativeProps = undefined;
   fixture.holdSource = false;
@@ -273,7 +274,7 @@ it.each(["对照", "译文"] as const)(
       [...document.querySelectorAll('[role="option"]')].map(
         (n) => n.textContent,
       ),
-    ).toEqual(["原版翻译排版", "流式翻译排版"]);
+    ).toEqual(["保留版式翻译", "流式翻译排版"]);
   },
 );
 it("offers to start a fresh paper in flow, and starts only after clicking", async () => {
@@ -309,7 +310,7 @@ it("offers to start a fresh paper in flow, and starts only after clicking", asyn
 it("starts an original-layout translation only after confirmation", async () => {
   await render(freshId, [], untranslated);
   await clickPDFContent(host, "对照");
-  const original = findButton(/^生成原版译文/, host);
+  const original = findButton(/^保留版式翻译/, host);
   expect(original).toBeDefined();
   await act(async () => original?.click());
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
@@ -358,14 +359,16 @@ it("requests flow start while mandatory parsing is still running", async () => {
 });
 it("returns to the initial choices after cancelling original generation from the source view", async () => {
   await render(freshId, [], untranslated);
-  vi.mocked(api.createNativePDFReading).mockResolvedValueOnce({
+  const preparing: NativePDFReadingJob = {
     ...readyOriginal(freshId),
     metadata: undefined,
     status: "preparing",
     stage: "prepare",
-  });
+  };
+  vi.mocked(api.createNativePDFReading).mockResolvedValueOnce(preparing);
+  vi.mocked(api.nativePDFReading).mockResolvedValue(preparing);
   await clickPDFContent(host, "对照");
-  await act(async () => findButton(/^生成原版译文/, host)?.click());
+  await act(async () => findButton(/^保留版式翻译/, host)?.click());
   await act(async () => findButton("开始生成")?.click());
   await clickPDFContent(host, "原文");
   const tasks = await openTasks();
@@ -390,7 +393,7 @@ it("keeps flow visible while original translation completes in the background", 
   vi.mocked(api.nativePDFReading).mockResolvedValueOnce(ready);
   await clickPDFContent(host, "对照");
   const flowPane = host.querySelector(".translation-document");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   expect(api.createNativePDFReading).not.toHaveBeenCalled();
   await act(async () => findButton("开始生成")?.click());
   expect(api.createNativePDFReading).toHaveBeenCalledOnce();
@@ -405,7 +408,7 @@ it("keeps flow visible while original translation completes in the background", 
   expect(host.querySelector(".translation-document")).toBe(flowPane);
   expect(host.querySelector("[data-native-reader]")).toBeNull();
   const taskList = await openTasks();
-  const view = findButton("查看原版译文", taskList);
+  const view = findButton("查看保留版式译文", taskList);
   expect(view).toBeDefined();
   await act(async () => view?.click());
   expect(host.querySelector("[data-native-reader]")).not.toBeNull();
@@ -498,7 +501,7 @@ it("shows persisted manual translation after closing and reopening without start
 
   await act(async () => findButton("关闭翻译任务", group)?.click());
   await clickPDFContent(host, "对照");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   expect(host.querySelector('[role="progressbar"]')).toBeNull();
   await openTasks();
   expect(flowProgress()?.getAttribute("aria-valuenow")).toBe("37.5");
@@ -584,7 +587,7 @@ it("uses actual legacy translation activity without counting initial parsing as 
 
 it("keeps completed flow controls in the task list when opening cached original pages", async () => {
   await clickPDFContent(host, "对照");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   expect(host.querySelector(".assistance-controls")).toBeNull();
   expect(host.querySelector('[role="progressbar"]')).toBeNull();
   expect(host.querySelector("[data-native-reader]")).not.toBeNull();
@@ -649,7 +652,7 @@ it.each(["对照", "译文"] as const)(
 );
 it("identifies native single-translation search results as translated text", async () => {
   await click("译文");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   expect(await facade.search("译文")).toEqual([
     { id: "native-only", side: "translation" },
   ]);
@@ -671,7 +674,7 @@ it("shows the same sync switch only in comparisons and retains its setting acros
 });
 it.each([
   { selection: undefined, expected: "流式翻译排版" },
-  { selection: "原版翻译排版", expected: "原版翻译排版" },
+  { selection: "保留版式翻译", expected: "保留版式翻译" },
   { selection: "流式翻译排版", expected: "流式翻译排版" },
 ] as const)(
   "opens paragraph comparison in $expected with format selection $selection",
@@ -703,7 +706,7 @@ it.each([
     expect(
       host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
     ).toBe("对照");
-    if (expected === "原版翻译排版")
+    if (expected === "保留版式翻译")
       expect(fixture.nativeProps?.initialLocation).toEqual({
         type: "pdf",
         page: 3,
@@ -728,14 +731,14 @@ it("offers one native translated page and preserves the logical position across 
 });
 it("keeps the chosen content when switching between native and flowing layouts", async () => {
   await click("译文");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   expect(fixture.nativeProps?.layout).toBe("translation-only");
   await choosePDFFormat(host, "流式翻译排版");
   expect(host.querySelector(".translation-document")).not.toBeNull();
   expect(
     host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
   ).toBe("译文");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   expect(fixture.nativeProps?.layout).toBe("translation-only");
   await clickPDFContent(host, "原文");
   expect(host.querySelector('[aria-label="排版方式"]')).toBeNull();
@@ -744,7 +747,7 @@ it("keeps the chosen content when switching between native and flowing layouts",
 });
 it("returns to the original for an explicit source reference from a native single translation", async () => {
   await click("译文");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   let pending: Promise<boolean> | undefined;
   const location = {
     type: "pdf" as const,
@@ -766,7 +769,7 @@ it("returns to the original for an explicit source reference from a native singl
 });
 it("keeps a page jump in the translated PDF and opens source rectangles in the original", async () => {
   await click("译文");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   await facade.goTo({ type: "pdf", page: 2 });
   expect(fixture.native.goTo).toHaveBeenCalledWith({ type: "pdf", page: 2 });
   const mark: PDFLocation = {
@@ -786,7 +789,7 @@ it("keeps a page jump in the translated PDF and opens source rectangles in the o
 });
 it("settles pending source navigation when the original fails to open or the document changes", async () => {
   await click("译文");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   fixture.holdSource = true;
   let pending: Promise<boolean> | undefined;
   const page: PDFLocation = { type: "pdf", page: 3 };
@@ -856,7 +859,7 @@ it("opens the native layout at the independent flow pane the reader last scrolle
     pane.dispatchEvent(new Event("scroll"));
     await new Promise(requestAnimationFrame);
   });
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   expect(fixture.nativeProps?.initialLocation).toMatchObject({
     type: "pdf",
     page: 7,
@@ -865,7 +868,7 @@ it("opens the native layout at the independent flow pane the reader last scrolle
 });
 it("can change native layouts while the current one is regenerating without reading a disposed viewport", async () => {
   await click("译文");
-  await choosePDFFormat(host, "原版翻译排版");
+  await choosePDFFormat(host, "保留版式翻译");
   const snapshot: PDFLocation = { type: "pdf", page: 8, y: 0.65 };
   await act(async () =>
     (

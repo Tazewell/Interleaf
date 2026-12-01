@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { verifyBundledBabelDOC } from "./babeldoc-smoke.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const windows = process.platform === "win32";
@@ -17,7 +18,10 @@ const source = windows
       `release/mac${process.arch === "arm64" ? "-arm64" : ""}/Interleaf.app`,
     );
 const temporary = await mkdtemp(join(tmpdir(), "interleaf-package-smoke-"));
-const isolated = join(temporary, windows ? "Interleaf" : "Interleaf.app");
+const isolated = join(
+  temporary,
+  windows ? "Interleaf relocated" : "Interleaf.app",
+);
 const app = windows ? isolated : join(isolated, "Contents");
 const resources = join(app, windows ? "resources" : "Resources");
 const electron = join(app, windows ? "Interleaf.exe" : "MacOS/Interleaf");
@@ -31,7 +35,10 @@ try {
     verbatimSymlinks: true,
     mode: constants.COPYFILE_FICLONE,
   });
-  if (!windows) {
+  if (windows) {
+    verifyBundledBabelDOC(join(resources, "babeldoc"), temporary);
+    console.log("Packaged PDF engine, native dependencies and assets passed.");
+  } else {
     const signature = spawnSync(
       "codesign",
       ["--verify", "--deep", "--strict", dirname(app)],

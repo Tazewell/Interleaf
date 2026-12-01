@@ -15,6 +15,18 @@ import (
 
 const babeldocTestRequest = `{"layout":"translation-only","engine":"babeldoc"}`
 
+func TestBabelDOCReadingReportsMissingLocalEngine(t *testing.T) {
+	s := testServer(t)
+	seedBabelDOCReading(t, s, testPDF(1), nil)
+	t.Setenv(babeldocExecutableEnv, "")
+	t.Setenv("PATH", t.TempDir())
+
+	w := request(t, s, "POST", "/api/documents/doc/native-pdf-reading", strings.NewReader(babeldocTestRequest))
+	if w.Code != http.StatusConflict || bilingualJSON(t, w)["error"] != "未找到本机翻译引擎" {
+		t.Fatalf("unexpected response for missing local engine: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestBabelDOCReadingPublishesMeasuredProgressWhileDetached(t *testing.T) {
 	s := testServer(t)
 	original := testPDF(1)
