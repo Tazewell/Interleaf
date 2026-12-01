@@ -239,7 +239,7 @@ func (s *Server) resolveNativeStoredTask(ctx context.Context, stored nativeAISto
 		}
 	}
 	if model == "" {
-		return nativeTaskSnapshot{}, generationError(ErrorCapability, "图片模型未配置或未通过检测，当前为纯文字模式")
+		return nativeTaskSnapshot{}, generationError(ErrorCapability, "图片模型未配置或未通过读图检测。请在「设置 → AI → 模型」中选择图片模型，点击「检测图片」后重试。")
 	}
 	effort := config.Efforts[role]
 	if effort == "" && role == taskResearch && config.Models[role] == "" {

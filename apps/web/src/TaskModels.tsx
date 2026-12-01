@@ -317,7 +317,7 @@ export function TaskModels({ disabled }: { disabled: boolean }) {
                 {role === "vision"
                   ? result.vision
                     ? "；图片可用"
-                    : "；图片未通过，使用纯文字模式"
+                    : "；图片检测未通过，仅可进行纯文字对话"
                   : ""}
                 {result.tools === "passed"
                   ? "；工具可用"

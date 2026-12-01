@@ -216,7 +216,7 @@ func (g *GenerationService) ValidateInput(in AIInput, interactive bool) error {
 		return generationError(ErrorConfiguration, "请配置 API 连接和模型")
 	}
 	if len(in.images()) > 0 && in.Chat == nil && !g.connections["api"].VerifiedVision {
-		return generationError(ErrorCapability, "图片模型未通过检测，当前为纯文字模式")
+		return generationError(ErrorCapability, "图片模型未通过读图检测。请在「设置 → AI → 模型」中选择支持图片的模型，点击「检测图片」后重试。")
 	}
 	return nil
 }

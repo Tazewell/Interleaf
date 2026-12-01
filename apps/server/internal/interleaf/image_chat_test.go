@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -124,6 +125,40 @@ func TestImageChatRejectsInvalidOrUnverifiedInput(t *testing.T) {
 	var count int
 	if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 0 {
 		t.Fatal("failed validation stored a message")
+	}
+}
+
+func TestImageChatRequiresVerifiedVisionBeforeStarting(t *testing.T) {
+	s, _ := imageFixture(t)
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		calls.Add(1)
+		writeAPIReply(w, "answer")
+	}))
+	t.Cleanup(upstream.Close)
+	configureNativeTest(t, s, upstream.URL, "text-only", false)
+
+	path := "/api/documents/doc/chat"
+	question := `{"provider":"api","prompt":"Explain this formula","context":"","attachments":["p1-b1"]}`
+	res := request(t, s, "POST", path, strings.NewReader(question))
+	if res.Code != 400 || !strings.Contains(res.Body.String(), "图片模型") {
+		t.Fatalf("image question must return actionable setup instructions: %d %s", res.Code, res.Body.String())
+	}
+	if calls.Load() != 0 {
+		t.Fatal("an image question reached the text-only model")
+	}
+	var count int
+	if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("the rejected question was stored: count=%d, err=%v", count, err)
+	}
+
+	res = request(t, s, "POST", path, strings.NewReader(`{"provider":"api","prompt":"A text question","context":""}`))
+	if res.Code != 200 || !strings.Contains(res.Body.String(), "event: done") || calls.Load() != 1 {
+		t.Fatalf("text chat with the same model failed: %d %s", res.Code, res.Body.String())
 	}
 }
 

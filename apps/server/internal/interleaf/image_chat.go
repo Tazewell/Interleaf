@@ -112,7 +112,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 		role = taskVision
 	}
 	service := s.currentGenerationServiceContext(r.Context(), role)
-	if err := service.ValidateInput(AIInput{Images: images, Chat: &chatInput{}}, true); err != nil {
+	if err := service.ValidateInput(AIInput{Images: images}, true); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}

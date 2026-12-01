@@ -1,4 +1,4 @@
-import { api, watchChatRun } from "@interleaf/api";
+import { api, RequestError, watchChatRun } from "@interleaf/api";
 import type { ChatRun } from "@interleaf/core";
 import { ChatSession, type ChatTransport } from "./chat-session";
 import { refreshAIConfig } from "../store";
@@ -46,6 +46,7 @@ export function getChatSession(
           attachments: input.attachments.map((i) => i.id),
         })
         .catch(async (error) => {
+          if (error instanceof RequestError && error.status === 400) throw error;
           // POST may have been accepted before its response was lost. Query by
           // stable question ID; never retry the POST automatically.
           const accepted = await latestRun();
