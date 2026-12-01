@@ -34,13 +34,25 @@ jobs:
         with:
           go-version-file: apps/server/go.mod
           cache-dependency-path: apps/server/go.sum
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.9"
+          enable-cache: true
+          cache-dependency-glob: scripts/babeldoc/requirements-win-x64.txt
       - run: pnpm install --frozen-lockfile
       - name: Cache pinned layout-model weights
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: apps/processor/models
           key: interleaf-layout-model-${{ hashFiles('apps/processor/model.json') }}
+      - name: Cache PDF translation assets
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/interleaf-babeldoc-assets/.cache/babeldoc
+          key: interleaf-babeldoc-assets-windows-${{ hashFiles('scripts/babeldoc/requirements-win-x64.txt', 'scripts/babeldoc/stage-assets.py') }}
       - name: Build installers and verify packaged runtimes
+        env:
+          INTERLEAF_BABELDOC_BUILD_CACHE: ${{ runner.temp }}/interleaf-babeldoc-assets
         run: pnpm package
       - name: Store verified installers
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

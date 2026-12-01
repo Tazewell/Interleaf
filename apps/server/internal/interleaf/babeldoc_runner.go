@@ -17,19 +17,29 @@ const babeldocExecutableEnv = "INTERLEAF_BABELDOC_EXECUTABLE"
 
 type babeldocEngine struct {
 	executable string
+	launcher   string
 	revision   string
 }
 
 func resolveBabelDOCEngine() (babeldocEngine, error) {
-	executable := os.Getenv(babeldocExecutableEnv)
+	override := os.Getenv(babeldocExecutableEnv)
+	executable := override
 	if executable == "" {
 		executable = "pdf2zh_next"
 	} else if !filepath.IsAbs(executable) {
 		return babeldocEngine{}, bilingualFailure("请为版式翻译引擎设置绝对可执行文件路径")
 	}
 	resolved, err := exec.LookPath(executable)
+	var launcher string
 	if err != nil || !filepath.IsAbs(resolved) || runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(resolved), ".exe") {
-		return babeldocEngine{}, bilingualFailure("未找到本机翻译引擎")
+		// An existing Windows installation may already have a working engine
+		// and saved translations keyed to it.
+		if override == "" {
+			resolved, launcher = packagedBabelDOCPaths()
+		}
+		if launcher == "" {
+			return babeldocEngine{}, bilingualFailure("未找到本机翻译引擎")
+		}
 	}
 	target, err := filepath.EvalSymlinks(resolved)
 	if err != nil {
@@ -39,14 +49,45 @@ func resolveBabelDOCEngine() (babeldocEngine, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return babeldocEngine{}, bilingualFailure("无法读取版式翻译引擎")
 	}
-	revision := sourceKey(fmt.Sprintf("pdf2zh-next-cli-1\x00%s\x00%d\x00%d\x00%s",
-		target, info.Size(), info.ModTime().UnixNano(), babeldocPackageRevision(target)))
-	return babeldocEngine{executable: resolved, revision: revision}, nil
+	root := filepath.Dir(filepath.Dir(target))
+	var launcherRevision string
+	if launcher != "" {
+		root = filepath.Dir(launcher)
+		body, err := limitedBilingualRead(launcher, 1<<20)
+		if err != nil {
+			return babeldocEngine{}, bilingualFailure("无法读取版式翻译引擎")
+		}
+		launcherRevision = "\x00" + sourceKey(string(body))
+	}
+	revision := sourceKey(fmt.Sprintf("pdf2zh-next-cli-1\x00%s\x00%d\x00%d\x00%s%s",
+		target, info.Size(), info.ModTime().UnixNano(), babeldocPackageRevision(root), launcherRevision))
+	return babeldocEngine{executable: resolved, launcher: launcher, revision: revision}, nil
+}
+
+func packagedBabelDOCPaths() (python, launcher string) {
+	if runtime.GOOS != "windows" {
+		return "", ""
+	}
+	server, err := os.Executable()
+	if err != nil {
+		return "", ""
+	}
+	bundle := filepath.Join(filepath.Dir(server), "..", "babeldoc")
+	python = filepath.Join(bundle, "python.exe")
+	launcher = filepath.Join(bundle, "interleaf-pdf2zh.py")
+	packages := filepath.Join(bundle, "Lib", "site-packages")
+	for _, file := range []string{python, launcher,
+		filepath.Join(packages, "pdf2zh_next", "main.py"),
+		filepath.Join(packages, "babeldoc", "__init__.py")} {
+		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
+			return "", ""
+		}
+	}
+	return python, launcher
 }
 
 // Venv launchers do not change when their Python packages are upgraded in place.
-func babeldocPackageRevision(executable string) string {
-	root := filepath.Dir(filepath.Dir(executable))
+func babeldocPackageRevision(root string) string {
 	candidates := []string{filepath.Join(root, "Lib", "site-packages")}
 	lib := filepath.Join(root, "lib")
 	entries, _ := os.ReadDir(lib)
@@ -90,7 +131,7 @@ func (e babeldocEngine) translate(ctx context.Context, work string, conn APIConn
 			// The engine requires a nonempty key even for a keyless local server.
 			key = "interleaf-local"
 		default:
-			return nil, bilingualFailure("请为版式翻译配置 API 密钥")
+			return nil, bilingualFailure("请在 AI 设置中为 OpenAI 兼容连接配置 API 密钥")
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -111,10 +152,15 @@ func (e babeldocEngine) translate(ctx context.Context, work string, conn APIConn
 	if err := os.Mkdir(output, 0700); err != nil {
 		return nil, bilingualFailure("无法准备版式翻译输出目录")
 	}
-	cmd := exec.CommandContext(ctx, e.executable,
+	args := []string{
 		"--openai", "--lang-in", "en", "--lang-out", "zh", "--output", output,
 		"--no-dual", "--watermark-output-mode", "no_watermark", "--ignore-cache",
-		filepath.Join(work, "original.pdf"))
+		filepath.Join(work, "original.pdf"),
+	}
+	if e.launcher != "" {
+		args = append([]string{"-B", e.launcher}, args...)
+	}
+	cmd := exec.CommandContext(ctx, e.executable, args...)
 	cmd.Dir = work
 	cmd.WaitDelay = 3 * time.Second
 	configureBabelDOCCommand(cmd)
@@ -151,7 +197,7 @@ func (e babeldocEngine) translate(ctx context.Context, work string, conn APIConn
 		return nil, err
 	}
 	if runErr != nil {
-		return nil, bilingualFailure("版式翻译引擎运行失败，请检查独立 Python 环境中的 pdf2zh_next、模型和 API 设置")
+		return nil, bilingualFailure("版式翻译引擎运行失败，请检查模型和 API 设置")
 	}
 	translated := filepath.Join(output, "original.no_watermark.zh.mono.pdf")
 	// A PDF-level failure may leave the CLI with status zero. Require its
