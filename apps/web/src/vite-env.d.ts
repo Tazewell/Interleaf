@@ -31,6 +31,14 @@ interface Window {
         progress: import("@interleaf/core").UpdateProgress | null,
       ) => void,
     ) => () => void;
+    installTranslationRuntime?: () => Promise<
+      import("@interleaf/core").TranslationRuntimeInstallResult
+    >;
+    onTranslationRuntimeProgress?: (
+      callback: (
+        progress: import("@interleaf/core").TranslationRuntimeProgress,
+      ) => void,
+    ) => () => void;
     proxySettings?: () => Promise<import("@interleaf/core").ProxySettingsState>;
     saveProxySettings?: (
       settings: import("@interleaf/core").ProxySettings,

@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
 export function verifyBundledBabelDOC(runtime, workspace) {
+  assert.deepEqual(
+    readdirSync(runtime).filter((name) =>
+      /^(?:msvcp140(?:_[\w]+)?|vcruntime140(?:_[\w]+)?|vcomp140|concrt140)\.dll$/i.test(
+        name,
+      ),
+    ),
+    [],
+    "The packaged engine must use the system Visual C++ runtime",
+  );
   const python = join(runtime, "python.exe");
   const launcher = join(runtime, "interleaf-pdf2zh.py");
   const windows = process.env.SystemRoot;
@@ -21,13 +31,14 @@ export function verifyBundledBabelDOC(runtime, workspace) {
       cwd: workspace,
       env,
       encoding: "utf8",
-      timeout: 60000,
+      timeout: 120_000,
     });
     if (result.error) throw result.error;
     assert.equal(result.status, 0, result.stderr);
     return result.stdout;
   };
 
+  check([launcher, "--interleaf-check-runtime"]);
   assert.match(
     check([launcher, "--version"]),
     /pdf2zh-next version: 2\.10\.2\b/,
@@ -35,10 +46,8 @@ export function verifyBundledBabelDOC(runtime, workspace) {
   check([
     "-c",
     [
-      "import ctypes, pathlib, sys",
-      "for dll in ('msvcp140.dll','msvcp140_1.dll','vcomp140.dll','vcruntime140.dll','vcruntime140_1.dll'):",
-      "    ctypes.WinDLL(str(pathlib.Path(sys.executable).with_name(dll)))",
-      "import cv2, hyperscan, onnxruntime, pymupdf",
+      "import pathlib, sys",
+      "import cv2, hyperscan, onnxruntime, pymupdf, sklearn",
       "from babeldoc.format.pdf import high_level",
       "from babeldoc.assets.assets import generate_all_assets_file_list",
       "assets = pathlib.Path(sys.executable).with_name('assets')",

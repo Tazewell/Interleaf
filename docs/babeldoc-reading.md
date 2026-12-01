@@ -6,6 +6,8 @@
 
 Windows x64 安装包内置翻译引擎、字体和版面检测模型。打开纸间的 AI 设置，保存一个 **OpenAI 兼容**连接并为「翻译」选择具体模型，即可生成译文。首次使用时，纸间会从安装包准备本地资源。
 
+如果 Windows 缺少兼容的 Microsoft Visual C++ 运行库，阅读器会显示「安装运行库」。点击后，纸间会从微软下载并校验安装程序，再打开微软的安装界面。安装完成后会自动重试翻译。如果微软安装程序要求重启，请在重启后重新打开论文。 [微软官方运行库下载](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+
 ## 开发环境与其他平台
 
 本地开发或在其他平台运行时，可在运行纸间后端的同一操作系统创建独立的 Python 环境。以下 Windows PowerShell 命令使用 `uv` 安装配套版本。

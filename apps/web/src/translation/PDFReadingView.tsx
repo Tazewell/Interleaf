@@ -1563,6 +1563,18 @@ export function PDFReadingView({
             );
           }}
         />
+        {original.runtimeRequired && !originalSelected && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={(event) => {
+              openOriginal(event.currentTarget);
+              void original.installRuntime?.();
+            }}
+          >
+            {original.runtimeProgress ? "查看安装进度" : "安装运行库"}
+          </Button>
+        )}
         {(originalExists || (paper && flowExists)) && (
           <PDFTranslationTasks
             running={Number(original.busy) + Number(paper && flowRunning)}
@@ -1868,6 +1880,7 @@ export function PDFReadingView({
                     busy={original.busy || original.checking || !!originalReady}
                     error={original.error}
                     cancelling={original.cancelling}
+                    runtime={original.runtimeRequired ? original : undefined}
                     onRetry={() =>
                       originalExists ? void original.retry() : openOriginal()
                     }

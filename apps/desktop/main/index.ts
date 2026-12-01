@@ -31,6 +31,7 @@ import {
   electronProxyConfiguration,
 } from "./proxy-settings";
 import { startUpdateService } from "./update-service";
+import { installTranslationRuntime } from "./windows-translation-runtime";
 import { devIsolation } from "./dev-isolation";
 import { configureBibliographyExport } from "./bibliography-export";
 import { BilingualPDFSaveService } from "./bilingual-pdf-export";
@@ -579,6 +580,33 @@ app
       )
         throw new Error("Invalid sender");
     };
+    let runtimeInstall: ReturnType<typeof installTranslationRuntime> | undefined;
+    ipcMain.handle("interleaf:install-translation-runtime", (event) => {
+      settingsSender(event);
+      if (process.platform !== "win32" || process.arch !== "x64")
+        throw new Error("此设备不支持 Windows x64 运行库安装");
+      const contents = event.sender;
+      const frame = event.senderFrame;
+      const active = () =>
+        !closing &&
+        !quitting &&
+        !restartRequested &&
+        !contents.isDestroyed() &&
+        frame === contents.mainFrame &&
+        new URL(frame.url).origin === url;
+      if (!active()) return "cancelled";
+      runtimeInstall ??= installTranslationRuntime(
+        app.getPath("temp"),
+        (progress) => {
+          if (active())
+            contents.send("interleaf:translation-runtime-progress", progress);
+        },
+        active,
+      ).finally(() => {
+        runtimeInstall = undefined;
+      });
+      return runtimeInstall;
+    });
     function configureBilingualSave() {
       bilingualPDFSave = new BilingualPDFSaveService({
         context: () => ({

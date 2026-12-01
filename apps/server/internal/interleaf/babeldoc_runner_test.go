@@ -2,6 +2,7 @@ package interleaf
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,19 @@ func TestBabelDOCFindsPackagedEngineWithoutPath(t *testing.T) {
 		t.Skip("bundled engine is shipped with the Windows installer")
 	}
 	if want := os.Getenv("INTERLEAF_TEST_PACKAGED_BABELDOC"); want != "" {
+		if want == "runtime-required" {
+			s := testServer(t)
+			seedBabelDOCReading(t, s, testPDF(1), nil)
+			t.Setenv(babeldocExecutableEnv, "")
+			bilingualConfig(t, s, "https://example.test/v1", "fixture-key", "openai")
+			const route = "/api/documents/doc/native-pdf-reading"
+			assertNoBabelDOCReading(t, s, route)
+			w := request(t, s, "POST", route, strings.NewReader(babeldocTestRequest))
+			if w.Code != http.StatusFailedDependency || bilingualJSON(t, w)["code"] != "translation_runtime_required" || len(s.nativeReadingJobs) != 0 {
+				t.Fatalf("missing Windows runtime should block job creation: %d %s", w.Code, w.Body.String())
+			}
+			return
+		}
 		engine, err := resolveBabelDOCEngine()
 		if want == "missing" {
 			if err == nil || err.Error() != "未找到本机翻译引擎" {
@@ -78,6 +92,10 @@ func TestBabelDOCFindsPackagedEngineWithoutPath(t *testing.T) {
 	if err = os.Remove(override); err != nil {
 		t.Fatal(err)
 	}
+	if err = os.WriteFile(filepath.Join(bundle, "python.exe"), body, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check("runtime-required")
 	if err = os.Remove(mainModule); err != nil {
 		t.Fatal(err)
 	}

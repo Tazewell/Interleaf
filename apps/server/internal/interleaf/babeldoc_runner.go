@@ -3,6 +3,7 @@ package interleaf
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -15,10 +16,48 @@ import (
 
 const babeldocExecutableEnv = "INTERLEAF_BABELDOC_EXECUTABLE"
 
+var errBabelDOCRuntimeRequired = errors.New("保留版式翻译需要 Microsoft Visual C++ 运行库")
+
 type babeldocEngine struct {
 	executable string
 	launcher   string
 	revision   string
+}
+
+func (e babeldocEngine) checkRuntime(ctx context.Context) error {
+	if e.launcher == "" {
+		return nil
+	}
+	// Python itself may depend on these files before it can run the probe.
+	if windows := os.Getenv("SystemRoot"); runtime.GOOS == "windows" && filepath.IsAbs(windows) {
+		for _, library := range []string{"msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"} {
+			if _, err := os.Stat(filepath.Join(windows, "System32", library)); os.IsNotExist(err) {
+				return errBabelDOCRuntimeRequired
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	work, err := os.MkdirTemp("", "interleaf-translation-runtime-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	cmd := exec.CommandContext(ctx, e.executable, "-B", e.launcher, "--interleaf-check-runtime")
+	cmd.Dir = work
+	cmd.Env = babeldocEnvironment(cmd.Environ())
+	cmd.Env = append(cmd.Env, "HOME="+work, "USERPROFILE="+work, "TMP="+work, "TEMP="+work)
+	configureBabelDOCCommand(cmd)
+	if err = cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			switch uint32(exit.ExitCode()) {
+			case 73, 0xc0000135, 0xc0000139:
+				return errBabelDOCRuntimeRequired
+			}
+		}
+	}
+	return err
 }
 
 func resolveBabelDOCEngine() (babeldocEngine, error) {
@@ -164,16 +203,7 @@ func (e babeldocEngine) translate(ctx context.Context, work string, conn APIConn
 	cmd.Dir = work
 	cmd.WaitDelay = 3 * time.Second
 	configureBabelDOCCommand(cmd)
-	for _, entry := range cmd.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		name = strings.ToUpper(name)
-		// The child only needs the selected model's credentials. The
-		// Interleaf environment grants access to the library server.
-		if !strings.HasPrefix(name, "PDF2ZH_") && !strings.HasPrefix(name, "OPENAI_") &&
-			!strings.HasPrefix(name, "PYTHON") && !strings.HasPrefix(name, "INTERLEAF_") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
+	cmd.Env = babeldocEnvironment(cmd.Environ())
 	cmd.Env = append(cmd.Env,
 		"HOME="+home, "USERPROFILE="+home,
 		"TMPDIR="+work, "TMP="+work, "TEMP="+work,
@@ -211,4 +241,19 @@ func (e babeldocEngine) translate(ctx context.Context, work string, conn APIConn
 		return nil, bilingualFailure("版式翻译未生成有效 PDF，或文件超过大小上限")
 	}
 	return data, nil
+}
+
+func babeldocEnvironment(inherited []string) []string {
+	environment := make([]string, 0, len(inherited))
+	for _, entry := range inherited {
+		name, _, _ := strings.Cut(entry, "=")
+		name = strings.ToUpper(name)
+		// Supply only the selected model's credentials to the translation
+		// child. The Interleaf environment grants access to the library server.
+		if !strings.HasPrefix(name, "PDF2ZH_") && !strings.HasPrefix(name, "OPENAI_") &&
+			!strings.HasPrefix(name, "PYTHON") && !strings.HasPrefix(name, "INTERLEAF_") {
+			environment = append(environment, entry)
+		}
+	}
+	return environment
 }

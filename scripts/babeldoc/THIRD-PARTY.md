@@ -16,8 +16,7 @@ upstream package metadata and the license files supplied with that wheel. PyPI
 provides each package's source distribution or source repository information.
 The `LICENSE.txt` file beside `python.exe` contains CPython's full notices.
 
-The app-local Microsoft Visual C++ Runtime files are from the
-[msvc-runtime 14.51.36231 x64 wheel](https://pypi.org/project/msvc-runtime/14.51.36231/#files).
-`MSVC-REDIST-LICENSE.txt` carries the wheel's original redistribution notice.
-The Microsoft-signed DLLs are copied unchanged. Their redistribution is subject
-to the [Microsoft Visual Studio redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files).
+The packaged engine uses the system Microsoft Visual C++ v14 Runtime for x64.
+If the system needs the runtime, Interleaf offers the standard installer
+downloaded directly from [Microsoft](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+The pinned Python wheels retain their original contents and license notices.

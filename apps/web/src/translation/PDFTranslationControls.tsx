@@ -6,7 +6,11 @@ import {
   TextAlignLeft,
   X,
 } from "@phosphor-icons/react";
-import type { NativePDFReadingJob } from "@interleaf/core";
+import {
+  WINDOWS_TRANSLATION_RUNTIME_URL,
+  type NativePDFReadingJob,
+  type TranslationRuntimeProgress,
+} from "@interleaf/core";
 import { Button } from "@interleaf/ui/components/button";
 import {
   AlertDialog,
@@ -27,6 +31,7 @@ import {
 } from "@interleaf/ui/components/popover";
 import type { TranslationSetup } from "./AssistanceControls";
 import { ReadingTranslationProgress } from "./ReadingTranslationProgress";
+import { openExternalLink } from "../reading-links";
 
 export function PDFTranslationChooser({
   onFlow,
@@ -180,6 +185,7 @@ export function PDFOriginalPending({
   onViewSource,
   flowActionLabel = "使用流式翻译排版",
   translationSetup,
+  runtime,
 }: {
   job?: NativePDFReadingJob;
   busy: boolean;
@@ -191,9 +197,22 @@ export function PDFOriginalPending({
   onViewSource?: () => void;
   flowActionLabel?: string;
   translationSetup?: TranslationSetup;
+  runtime?: {
+    installRuntime?: () => void;
+    runtimeProgress?: TranslationRuntimeProgress;
+    runtimeNotice?: string;
+  };
 }) {
   const pending = job?.status === "preparing" || job?.status === "running";
   const progressUnavailable = !busy && !!error && pending;
+  const runtimeProgress = runtime?.runtimeProgress;
+  const runtimeStatus =
+    runtimeProgress &&
+    {
+      download: "正在下载微软运行库",
+      verify: "正在验证微软安装程序",
+      install: "请在微软安装程序中完成安装",
+    }[runtimeProgress.phase];
   const setupSection =
     translationSetup &&
     !busy &&
@@ -212,11 +231,23 @@ export function PDFOriginalPending({
       )}
       {(!busy || error) && (
         <p role="status" title={progressUnavailable ? error : undefined}>
-          {progressUnavailable
-            ? "暂无法获取进度"
-            : error || "保留版式译文暂不可用"}
+          {runtimeStatus ||
+            (progressUnavailable
+              ? "暂无法获取进度"
+              : error || "保留版式译文暂不可用")}
         </p>
       )}
+      {runtimeProgress?.phase === "download" && (
+        <ReadingTranslationProgress
+          label="微软运行库下载进度"
+          percent={
+            runtimeProgress.total
+              ? (100 * runtimeProgress.received) / runtimeProgress.total
+              : undefined
+          }
+        />
+      )}
+      {runtime?.runtimeNotice && <p role="status">{runtime.runtimeNotice}</p>}
       <div className="native-pdf-state-actions">
         {setupSection && translationSetup && (
           <Button
@@ -229,9 +260,29 @@ export function PDFOriginalPending({
             {setupSection === "connection" ? "配置 AI 连接" : "配置翻译模型"}
           </Button>
         )}
-        {!busy && (
+        {!busy && runtime && !runtimeProgress && (
+          <>
+            {runtime.installRuntime && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={runtime.installRuntime}
+              >
+                安装运行库
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => openExternalLink(WINDOWS_TRANSLATION_RUNTIME_URL)}
+            >
+              从微软官网下载
+            </Button>
+          </>
+        )}
+        {!busy && !runtimeProgress && (
           <Button variant="outline" size="sm" onClick={onRetry}>
-            重试
+            {runtime ? "已安装，重试" : "重试"}
           </Button>
         )}
         {busy && job?.id && (

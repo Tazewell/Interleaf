@@ -39,6 +39,43 @@ jobs:
           version: "0.13.9"
           enable-cache: true
           cache-dependency-glob: scripts/babeldoc/requirements-win-x64.txt
+      - name: Prepare system Visual C++ runtime for packaging verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $compatible = [version]'14.50.35719.0'
+          $registryPaths = @(
+            'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64',
+            'HKLM:\SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64'
+          )
+          function Find-CompatibleRuntime {
+            foreach ($path in $registryPaths) {
+              $runtime = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
+              $version = [version]'0.0'
+              if ($runtime.Installed -eq 1 -and
+                  [version]::TryParse(([string]$runtime.Version).TrimStart('v'), [ref]$version) -and
+                  $version -ge $compatible) {
+                return $version
+              }
+            }
+          }
+          if (Find-CompatibleRuntime) { return }
+          $installer = Join-Path $env:RUNNER_TEMP 'vc_redist.x64.exe'
+          try {
+            Invoke-WebRequest 'https://aka.ms/vc14/vc_redist.x64.exe' -OutFile $installer -TimeoutSec 120
+            $signature = Get-AuthenticodeSignature -LiteralPath $installer
+            if ($signature.Status -ne 'Valid' -or
+                $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Microsoft Corporation(?:,|$)') {
+              throw 'Microsoft Visual C++ installer signature could not be verified.'
+            }
+            $setup = Start-Process -FilePath $installer -ArgumentList '/install','/quiet','/norestart' -WindowStyle Hidden -Wait -PassThru
+            if ($setup.ExitCode -notin 0, 3010, 1638 -or !(Find-CompatibleRuntime)) {
+              throw "Microsoft Visual C++ runtime setup failed ($($setup.ExitCode))."
+            }
+          } finally {
+            Remove-Item -LiteralPath $installer -ErrorAction SilentlyContinue
+          }
       - run: pnpm install --frozen-lockfile
       - name: Cache pinned layout-model weights
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

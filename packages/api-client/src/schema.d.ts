@@ -6803,6 +6803,19 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The bundled translation engine requires the Windows Visual C++ runtime */
+                424: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            /** @constant */
+                            code: "translation_runtime_required";
+                        };
+                    };
+                };
             };
         };
         delete?: never;

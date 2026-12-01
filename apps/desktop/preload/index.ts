@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ProxySettings } from "../../../packages/interleaf-core/src/proxy-settings";
 import type { UpdateOffer, UpdateProgress } from "../../../packages/interleaf-core/src/update-progress";
+import type { TranslationRuntimeProgress } from "../../../packages/interleaf-core/src/translation-runtime";
 async function proxyRequest(channel: string, ...args: unknown[]) {
   try {
     return await ipcRenderer.invoke(channel, ...args);
@@ -56,6 +57,17 @@ contextBridge.exposeInMainWorld("interleafDesktop", {
       callback(progress);
     ipcRenderer.on("interleaf:update-progress", listener);
     return () => ipcRenderer.removeListener("interleaf:update-progress", listener);
+  },
+  installTranslationRuntime: () =>
+    proxyRequest("interleaf:install-translation-runtime"),
+  onTranslationRuntimeProgress: (
+    callback: (progress: TranslationRuntimeProgress) => void,
+  ) => {
+    const channel = "interleaf:translation-runtime-progress";
+    const listener = (_event: unknown, progress: TranslationRuntimeProgress) =>
+      callback(progress);
+    ipcRenderer.on(channel, listener);
+    return () => ipcRenderer.removeListener(channel, listener);
   },
   proxySettings: () => proxyRequest("interleaf:proxy-settings"),
   saveProxySettings: (settings: ProxySettings) =>

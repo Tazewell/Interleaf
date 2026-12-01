@@ -7055,6 +7055,26 @@
                         },
                     },
                   "409": { "description": "Document/layout unavailable" },
+                  "424":
+                    {
+                      "description": "The bundled translation engine requires the Windows Visual C++ runtime",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "required": ["error", "code"],
+                                  "properties":
+                                    {
+                                      "error": { "type": "string" },
+                                      "code": { "const": "translation_runtime_required" },
+                                    },
+                                },
+                            },
+                        },
+                    },
                 },
             },
         },

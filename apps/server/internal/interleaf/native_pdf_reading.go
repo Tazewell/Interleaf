@@ -467,17 +467,49 @@ func (s *Server) createNativeReading(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, message)
 		return
 	}
-	if cached := s.cachedNativeReadingStatus(v); cached != nil {
-		respond(w, 200, cached)
+	reuse := func() bool {
+		if cached := s.cachedNativeReadingStatus(v); cached != nil {
+			respond(w, http.StatusOK, cached)
+			return true
+		}
+		for _, j := range s.nativeReadingJobs {
+			j.mu.Lock()
+			state := j.snapshotLocked()
+			active := j.documentID == v.documentID && state.CacheKey == v.key && (state.Status == "preparing" || state.Status == "running")
+			j.mu.Unlock()
+			if active {
+				respond(w, http.StatusAccepted, state)
+				return true
+			}
+		}
+		return false
+	}
+	if reuse() {
 		return
 	}
-	for _, j := range s.nativeReadingJobs {
-		j.mu.Lock()
-		state := j.snapshotLocked()
-		active := j.documentID == v.documentID && state.CacheKey == v.key && (state.Status == "preparing" || state.Status == "running")
-		j.mu.Unlock()
-		if active {
-			respond(w, 202, state)
+	if v.babeldoc != nil && v.babeldoc.engine.launcher != "" {
+		s.nativeReadingMu.Unlock()
+		probeErr := v.babeldoc.engine.checkRuntime(r.Context())
+		s.nativeReadingMu.Lock()
+		if r.Context().Err() != nil {
+			return
+		}
+		if ctx.Err() != nil {
+			fail(w, http.StatusConflict, "文档不可用")
+			return
+		}
+		if reuse() {
+			return
+		}
+		if errors.Is(probeErr, errBabelDOCRuntimeRequired) {
+			respond(w, http.StatusFailedDependency, map[string]string{
+				"error": errBabelDOCRuntimeRequired.Error(),
+				"code":  "translation_runtime_required",
+			})
+			return
+		}
+		if probeErr != nil {
+			fail(w, http.StatusConflict, "无法检查本机翻译引擎，请重试")
 			return
 		}
 	}

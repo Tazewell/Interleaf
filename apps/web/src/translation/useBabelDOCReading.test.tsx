@@ -2,7 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { NativePDFReadingJob } from "@interleaf/core";
+import type {
+  NativePDFReadingJob,
+  TranslationRuntimeProgress,
+} from "@interleaf/core";
 
 const api = vi.hoisted(() => ({
   findNativePDFReading: vi.fn(),
@@ -43,6 +46,85 @@ afterEach(async () => {
   await act(async () => root.unmount());
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("installs the missing runtime on demand and resumes the confirmed translation", async () => {
+  api.findNativePDFReading.mockResolvedValue(null);
+  api.createNativePDFReading
+    .mockRejectedValueOnce(
+      Object.assign(new Error("保留版式翻译需要 Microsoft Visual C++ 运行库"), {
+        code: "translation_runtime_required",
+      }),
+    )
+    .mockResolvedValueOnce(job("ready"));
+  let finishInstall!: (result: "installed") => void;
+  const installTranslationRuntime = vi.fn(
+    () =>
+      new Promise<"installed">((resolve) => {
+        finishInstall = resolve;
+      }),
+  );
+  const unsubscribe = vi.fn();
+  vi.stubGlobal("interleafDesktop", {
+    platform: "win32",
+    installTranslationRuntime,
+    onTranslationRuntimeProgress: (
+      listener: (value: TranslationRuntimeProgress) => void,
+    ) => {
+      listener({ phase: "download", received: 30, total: 100 });
+      return unsubscribe;
+    },
+  });
+  await act(async () => root.render(<Reader id="runtime-setup" />));
+  await act(async () => reading.start());
+  expect(reading.runtimeRequired).toBe(true);
+  expect(installTranslationRuntime).not.toHaveBeenCalled();
+
+  let installing!: Promise<void>;
+  await act(async () => {
+    installing = reading.installRuntime!();
+  });
+  expect(reading.runtimeProgress).toEqual({
+    phase: "download",
+    received: 30,
+    total: 100,
+  });
+  await act(async () => {
+    finishInstall("installed");
+    await installing;
+  });
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(api.createNativePDFReading).toHaveBeenCalledTimes(2);
+  expect(api.createNativePDFReading).toHaveBeenLastCalledWith(
+    "runtime-setup",
+    expect.any(AbortSignal),
+    "translation-only",
+    "babeldoc",
+  );
+  expect(reading.job?.status).toBe("ready");
+  expect(reading.runtimeRequired).toBeFalsy();
+});
+
+it("keeps the installer available after cancellation and reopening without retrying translation", async () => {
+  api.findNativePDFReading.mockResolvedValue(null);
+  api.createNativePDFReading.mockRejectedValueOnce(
+    Object.assign(new Error("保留版式翻译需要 Microsoft Visual C++ 运行库"), {
+      code: "translation_runtime_required",
+    }),
+  );
+  vi.stubGlobal("interleafDesktop", {
+    platform: "win32",
+    installTranslationRuntime: vi.fn(async () => "cancelled" as const),
+  });
+  await act(async () => root.render(<Reader id="runtime-cancel" />));
+  await act(async () => reading.start());
+  await act(async () => reading.installRuntime!());
+  await act(async () => root.render(null));
+  await act(async () => root.render(<Reader id="runtime-cancel" />));
+
+  expect(reading.runtimeRequired).toBe(true);
+  expect(reading.runtimeProgress).toBeUndefined();
+  expect(api.createNativePDFReading).toHaveBeenCalledOnce();
 });
 
 it("looks up existing work and starts only on explicit action", async () => {

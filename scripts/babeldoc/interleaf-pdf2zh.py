@@ -1,5 +1,6 @@
 import os
 import shutil
+import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -47,7 +48,34 @@ def seed_cache():
                 temporary.unlink(missing_ok=True)
 
 
+def check_runtime():
+    import ctypes
+    from importlib import import_module
+
+    # Resolve these system libraries without looking in the current directory.
+    for library in ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+        try:
+            ctypes.WinDLL(library, winmode=0x00000800)
+        except OSError as error:
+            if error.winerror in (126, 127, 193):
+                return 73
+            raise
+    try:
+        for module in (
+            "cv2", "hyperscan", "onnxruntime", "pymupdf",
+            "babeldoc.format.pdf.high_level", "pdf2zh_next.main",
+        ):
+            import_module(module)
+    except ImportError as error:
+        if "DLL load failed" in str(error):
+            return 73
+        raise
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--interleaf-check-runtime"]:
+        sys.exit(check_runtime())
     seed_cache()
     from pdf2zh_next.main import cli
 

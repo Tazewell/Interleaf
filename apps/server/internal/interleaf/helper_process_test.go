@@ -8,6 +8,9 @@ import (
 
 // The remaining subprocess fixture is the non-AI document processor.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == "-B" && os.Args[3] == "--interleaf-check-runtime" {
+		os.Exit(73)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "babeldoc-text-fixture" {
 		os.Exit(runBabelDOCTextFixture())
 	}

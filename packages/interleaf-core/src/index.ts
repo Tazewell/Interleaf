@@ -833,6 +833,7 @@ export type {
   ProxyCheckResult,
 } from "./proxy-settings";
 export type { UpdateOffer, UpdateProgress } from "./update-progress";
+export * from "./translation-runtime";
 export type { CommandLineStatus } from "./command-line";
 
 export interface ChatRun {

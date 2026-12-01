@@ -110,3 +110,46 @@ it("keeps the task list behind one toolbar control and shows measured original p
   await act(async () => fallback?.click());
   expect(onUseFlow).toHaveBeenCalledOnce();
 });
+
+it("offers one-click runtime installation and keeps the reading fallback available during download", async () => {
+  const installRuntime = vi.fn();
+  const retry = vi.fn();
+  const props = {
+    busy: false,
+    error: "保留版式翻译需要 Microsoft Visual C++ 运行库",
+    cancelling: false,
+    onRetry: retry,
+    onCancel: vi.fn(),
+    onUseFlow: vi.fn(),
+  };
+  await act(async () =>
+    root.render(<PDFOriginalPending {...props} runtime={{ installRuntime }} />),
+  );
+  const action = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "安装运行库",
+  );
+  expect(action).toBeDefined();
+  await act(async () => action!.click());
+  expect(installRuntime).toHaveBeenCalledOnce();
+  expect(retry).not.toHaveBeenCalled();
+
+  await act(async () =>
+    root.render(
+      <PDFOriginalPending
+        {...props}
+        runtime={{
+          installRuntime,
+          runtimeProgress: { phase: "download", received: 30, total: 100 },
+        }}
+      />,
+    ),
+  );
+  expect(
+    host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow"),
+  ).toBe("30");
+  const actions = [...host.querySelectorAll("button")].map(
+    (button) => button.textContent,
+  );
+  expect(actions).not.toContain("安装运行库");
+  expect(actions).toContain("使用流式翻译排版");
+});

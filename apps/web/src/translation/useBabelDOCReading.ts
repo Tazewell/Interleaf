@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import type { NativePDFReadingJob } from "@interleaf/core";
+import type {
+  NativePDFReadingJob,
+  TranslationRuntimeProgress,
+} from "@interleaf/core";
 import { api } from "@interleaf/api";
 
 type Snapshot = {
@@ -9,6 +12,9 @@ type Snapshot = {
   cancelling: boolean;
   requested: boolean;
   error: string;
+  runtimeRequired?: boolean;
+  runtimeProgress?: TranslationRuntimeProgress;
+  runtimeNotice?: string;
 };
 type Task = {
   snapshot: Snapshot;
@@ -113,7 +119,8 @@ function accept(
     ...idle,
     job: job ?? undefined,
     busy,
-    error: job?.status === "failed" ? job.error || "保留版式翻译失败，请重试" : "",
+    error:
+      job?.status === "failed" ? job.error || "保留版式翻译失败，请重试" : "",
   });
   if (busy) poll(documentId, task, job);
   else task.request = undefined;
@@ -127,7 +134,12 @@ function reject(task: Task, controller: AbortController, error: unknown) {
     checking: false,
     busy: false,
     cancelling: false,
-    error: error instanceof Error ? error.message : "暂时无法获取保留版式翻译状态",
+    error:
+      error instanceof Error ? error.message : "暂时无法获取保留版式翻译状态",
+    runtimeRequired:
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "translation_runtime_required",
   });
 }
 
@@ -136,7 +148,12 @@ async function fetchTask(
   task: Task,
   action: "lookup" | "start" | "retry",
 ) {
-  if (task.snapshot.busy || task.snapshot.cancelling) return;
+  if (
+    task.snapshot.busy ||
+    task.snapshot.cancelling ||
+    task.snapshot.runtimeProgress
+  )
+    return;
   stop(task);
   const controller = new AbortController();
   task.request = controller;
@@ -171,6 +188,43 @@ async function fetchTask(
   } catch (error) {
     reject(task, controller, error);
   }
+}
+
+async function installTaskRuntime(documentId: string, task: Task) {
+  const desktop = window.interleafDesktop;
+  if (
+    !desktop?.installTranslationRuntime ||
+    !task.snapshot.runtimeRequired ||
+    task.snapshot.runtimeProgress
+  )
+    return;
+
+  publish(task, {
+    ...task.snapshot,
+    runtimeProgress: { phase: "download", received: 0 },
+    runtimeNotice: undefined,
+  });
+  let unsubscribe: (() => void) | undefined;
+  let notice: string | undefined;
+  try {
+    unsubscribe = desktop.onTranslationRuntimeProgress?.((runtimeProgress) =>
+      publish(task, { ...task.snapshot, runtimeProgress }),
+    );
+    const result = await desktop.installTranslationRuntime();
+    if (result === "restart-required")
+      notice = "运行库已安装。重启 Windows 后可继续翻译。";
+    if (result === "cancelled") notice = "已取消安装，可以再次尝试。";
+  } catch {
+    notice = "自动安装失败，可以重试或从微软官网下载。";
+  } finally {
+    unsubscribe?.();
+    publish(task, {
+      ...task.snapshot,
+      runtimeProgress: undefined,
+      runtimeNotice: notice,
+    });
+  }
+  if (!notice) await fetchTask(documentId, task, "start");
 }
 
 async function cancelTask(documentId: string, task: Task) {
@@ -213,7 +267,8 @@ export function useBabelDOCReading(documentId: string, enabled = true) {
   useEffect(() => {
     if (enabled) {
       const task = taskFor(documentId);
-      if (!task.snapshot.checking) void fetchTask(documentId, task, "lookup");
+      if (!task.snapshot.checking && !task.snapshot.runtimeRequired)
+        void fetchTask(documentId, task, "lookup");
     }
   }, [documentId, enabled]);
   return {
@@ -229,5 +284,8 @@ export function useBabelDOCReading(documentId: string, enabled = true) {
       );
     },
     cancel: () => cancelTask(documentId, taskFor(documentId)),
+    installRuntime: window.interleafDesktop?.installTranslationRuntime
+      ? () => installTaskRuntime(documentId, taskFor(documentId))
+      : undefined,
   };
 }
