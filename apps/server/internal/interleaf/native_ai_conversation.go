@@ -43,11 +43,20 @@ func streamNativeChat(ctx context.Context, snapshot nativeTaskSnapshot, in AIInp
 	current := *chat
 	current.History = nil
 	prompt := current.legacyPrompt() + readingLocationPrompt(chat.ReadingLocation)
-	messages = append(messages, nativeInputMessage(prompt, in, snapshot.Vision))
+	if chat.PDF != nil {
+		prompt += nativePDFAnswerInstruction
+	}
+	message := nativeInputMessage(prompt, in, snapshot.Vision)
+	message.PDF = chat.PDF
+	messages = append(messages, message)
 	result, err := runNativeLoop(ctx, nativeLoopRequest{Snapshot: snapshot, Input: in, Window: nativeConversation{Messages: messages, ConnectionKey: key}}, emit)
 	if err != nil {
+		if chat.PDF != nil {
+			err = nativePDFRequestError(err)
+		}
 		return GenerateResult{}, err
 	}
+	detachNativePDF(result.Window.Messages)
 	state.Messages = result.Window.Messages
 	state.Compactions += len(result.Window.Checkpoints)
 	state.PiEntries = nil

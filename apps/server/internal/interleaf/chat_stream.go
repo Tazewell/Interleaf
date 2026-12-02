@@ -109,6 +109,14 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	if in.Chat != nil {
 		d, docErr := s.Store.Document(documentID)
 		if docErr == nil {
+			in.Chat.documentType = d.Type
+			in.Chat.PDF, finalErr = s.openingChatPDF(ctx, d, in.Chat.History)
+			if finalErr != nil {
+				if ctx.Err() == nil {
+					_ = out.send("error", map[string]string{"error": finalErr.Error()})
+				}
+				return
+			}
 			if _, fileErr := os.Stat(s.Store.File(d)); fileErr == nil {
 				corpus, corpusErr := s.documentCorpus(ctx, documentID, func() error {
 					return out.send("activity", map[string]string{"phase": "indexing", "message": "正在建立全文检索索引"})
@@ -118,7 +126,9 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 						return
 					}
 					message := "全文索引未就绪，使用当前摘录"
-					if in.Chat.CurrentText == "" {
+					if in.Chat.PDF != nil {
+						message = "使用原始 PDF 作答"
+					} else if in.Chat.CurrentText == "" {
 						message = "全文索引未就绪，当前未提供原文"
 						contextWarning = "\n本轮没有可用的原文工具或新原文，阅读位置不能作为内容依据。问题需要核查原文时明确说明暂时无法读取，不猜测页面内容。"
 					}

@@ -14,6 +14,7 @@ import (
 func nativeAnthropicCompletion(ctx context.Context, c APIConnection, req completionRequest, payload map[string]any, messages []toolCompletionMessage, tools []any, callbacks ...toolStreamCallbacks) (toolCompletionResult, error) {
 	var system []string
 	var wire []map[string]any
+	hasPDF := false
 	for _, m := range messages {
 		if m.Role == "system" {
 			text, ok := m.Content.(string)
@@ -37,14 +38,27 @@ func nativeAnthropicCompletion(ctx context.Context, c APIConnection, req complet
 					content = append(content, map[string]any{"type": "text", "text": value})
 				}
 			default:
-				raw, _ := json.Marshal(value)
-				var parts []map[string]any
-				if json.Unmarshal(raw, &parts) != nil {
-					return toolCompletionResult{}, generationError(ErrorProtocol, "图片消息无效")
+				parts, ok := value.([]map[string]any)
+				if !ok {
+					raw, _ := json.Marshal(value)
+					if json.Unmarshal(raw, &parts) != nil {
+						return toolCompletionResult{}, generationError(ErrorProtocol, "图片消息无效")
+					}
 				}
 				for _, part := range parts {
 					if part["type"] == "text" {
 						content = append(content, part)
+						continue
+					}
+					if part["type"] == "file" {
+						file, _ := part["file"].(map[string]any)
+						encoded, _ := file["file_data"].(string)
+						data, ok := strings.CutPrefix(encoded, nativePDFDataURLPrefix)
+						if !ok || data == "" {
+							return toolCompletionResult{}, generationError(ErrorProtocol, "原始 PDF 附件无效")
+						}
+						hasPDF = true
+						content = append(content, map[string]any{"type": "document", "source": map[string]any{"type": "base64", "media_type": "application/pdf", "data": data}})
 						continue
 					}
 					image, ok := part["image_url"].(map[string]any)
@@ -115,7 +129,10 @@ func nativeAnthropicCompletion(ctx context.Context, c APIConnection, req complet
 	if err != nil {
 		return toolCompletionResult{}, err
 	}
-	if len(body) > 48<<20 {
+	if hasPDF && len(body) > nativeAnthropicPDFRequestLimit {
+		return toolCompletionResult{}, generationError(ErrorLimit, "原始 PDF 与图片附件合计超过 Anthropic 请求大小上限，请缩小 PDF 或减少图片附件")
+	}
+	if !hasPDF && len(body) > 48<<20 {
 		return toolCompletionResult{}, errDocumentToolContext
 	}
 	response, err := apiRequest(ctx, c, "POST", "/messages", body)

@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-func TestDocumentQuoteContextSeedsOnceAcrossModels(t *testing.T) {
+func TestDocumentChatSendsOriginalPDFOnceAtSessionStart(t *testing.T) {
 	const (
 		quotedPage = "The coefficient QUOTED_PAGE_RHO is the normalized residual."
 		lastPage   = "The final appendix defines WHOLE_PAPER_SENTINEL."
@@ -24,7 +24,9 @@ func TestDocumentQuoteContextSeedsOnceAcrossModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(s.Store.File(d), []byte("original PDF fixture"), 0600); err != nil {
+	original := []byte("%PDF-1.7\noriginal PDF fixture\n%%EOF")
+	encodedPDF := "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(original)
+	if err = os.WriteFile(s.Store.File(d), original, 0600); err != nil {
 		t.Fatal(err)
 	}
 	layout, err := s.readLayout("doc")
@@ -153,8 +155,11 @@ func TestDocumentQuoteContextSeedsOnceAcrossModels(t *testing.T) {
 	}
 	session := createSessionTest(t, s)
 	ordinary := wire(t, startSessionTest(t, s, session, "Hello"), "text-model", "completed")
+	if !strings.Contains(ordinary, encodedPDF) {
+		t.Error("opening question did not receive the original PDF bytes")
+	}
 	if strings.Contains(ordinary, lastPage) {
-		t.Error("an ordinary question before the first quote sent the full paper")
+		t.Error("opening question sent an extracted whole-paper text pack")
 	}
 
 	first := wire(t, quote(t, session, id()), "vision-model", "completed")
@@ -174,15 +179,15 @@ func TestDocumentQuoteContextSeedsOnceAcrossModels(t *testing.T) {
 			t.Errorf("first quote lacked %q", expected)
 		}
 	}
-	if !strings.Contains(first, lastPage) {
-		t.Error("first quote lacked text from the far end of the paper")
+	if strings.Contains(first, encodedPDF) || strings.Contains(first, lastPage) {
+		t.Error("the first visual quote resent the original or a whole-paper text pack")
 	}
 	var saved string
 	if err = s.Store.DB.QueryRow(`SELECT body FROM document_conversations WHERE document_id = ? AND provider = ?`, d.ID, conversationProvider(session.ID, "api")).Scan(&saved); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(saved, lastPage) {
-		t.Error("the first quote's full text was saved into the session protocol")
+	if strings.Contains(saved, lastPage) || strings.Contains(saved, encodedPDF) {
+		t.Error("the opening PDF or whole-paper text was saved into the session protocol")
 	}
 	var state documentConversation
 	if err = json.Unmarshal([]byte(saved), &state); err != nil {
@@ -220,16 +225,16 @@ func TestDocumentQuoteContextSeedsOnceAcrossModels(t *testing.T) {
 	otherMessageID := id()
 	failNextReply.Store(true)
 	failed := wire(t, quote(t, other, otherMessageID), "vision-model", "failed")
-	if !strings.Contains(failed, lastPage) {
-		t.Error("the first quote in a new session did not send full paper text")
+	if !strings.Contains(failed, encodedPDF) || strings.Contains(failed, lastPage) {
+		t.Error("opening quote in a new session must send only the original and relevant excerpts")
 	}
 	retried := wire(t, quote(t, other, otherMessageID), "vision-model", "completed")
-	if !strings.Contains(retried, lastPage) {
-		t.Error("retrying a failed first quote lost the full paper text")
+	if !strings.Contains(retried, encodedPDF) || strings.Contains(retried, lastPage) {
+		t.Error("retrying a failed opening quote must send the original PDF again")
 	}
 	afterRetry := wire(t, quote(t, other, id()), "vision-model", "completed")
-	if strings.Contains(afterRetry, lastPage) {
-		t.Error("a quote after a successful retry resent full paper text")
+	if strings.Contains(afterRetry, encodedPDF) || strings.Contains(afterRetry, lastPage) {
+		t.Error("a quote after a successful retry resent the original PDF")
 	}
 }
 

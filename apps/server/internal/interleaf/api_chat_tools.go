@@ -17,6 +17,7 @@ type completionToolCall struct {
 	} `json:"function"`
 }
 type toolCompletionMessage struct {
+	PDF              *nativePDFInput      `json:"-"`
 	NativeImages     []nativeToolImage    `json:"interleafImages,omitempty"`
 	AnthropicContent []any                `json:"anthropicContent,omitempty"`
 	PageImages       []documentPageImage  `json:"interleafPageImages,omitempty"`
@@ -253,6 +254,17 @@ func readToolCompletionWithConnection(ctx context.Context, r io.Reader, c APICon
 	return result, nil
 }
 func toolCompletion(ctx context.Context, c APIConnection, req completionRequest, messages []toolCompletionMessage, tools []any, callbacks ...toolStreamCallbacks) (toolCompletionResult, error) {
+	endpoint := resolveAPIEndpoint(c)
+	hasPDF := false
+	for _, message := range messages {
+		if message.PDF == nil {
+			continue
+		}
+		hasPDF = true
+		if endpoint.Protocol != "anthropic" && len(message.PDF.Data) >= nativeOpenAIPDFFileLimit {
+			return toolCompletionResult{}, generationError(ErrorLimit, "原始 PDF 必须小于 50 MB 才能通过此接口直接发送")
+		}
+	}
 	wire, err := pageImageMessages(req, messages)
 	if err != nil {
 		return toolCompletionResult{}, err
@@ -261,7 +273,6 @@ func toolCompletion(ctx context.Context, c APIConnection, req completionRequest,
 	if tools != nil {
 		payload["tools"] = tools
 	}
-	endpoint := resolveAPIEndpoint(c)
 	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
 	rule.apply(payload, endpoint.Protocol, req.Effort, rule.resolve(req.Effort))
 	if endpoint.Protocol == "anthropic" {
@@ -279,7 +290,15 @@ func toolCompletion(ctx context.Context, c APIConnection, req completionRequest,
 			break
 		} // 32 MiB pixels plus base64 expansion and metadata.
 	}
+	if hasPDF {
+		// The PDF limit applies to the original file. Preserve the normal
+		// allowance for other media plus the bytes added by Base64 encoding.
+		bodyLimit = (4 << 20) + (nativeOpenAIPDFFileLimit+(32<<20))*4/3 + 1024
+	}
 	if len(body) > bodyLimit {
+		if hasPDF {
+			return toolCompletionResult{}, generationError(ErrorLimit, "原始 PDF 与本轮附件的总大小超过请求限制")
+		}
 		return toolCompletionResult{}, errDocumentToolContext
 	}
 	response, err := apiRequest(ctx, c, "POST", "/chat/completions", body)
@@ -324,6 +343,9 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 	}
 	// Refresh the actual tool inventory even when resuming an older conversation.
 	instructions := apiDocumentInstructions(req.Tools, a.canViewPages)
+	if in.Chat.PDF != nil {
+		instructions += nativePDFAnswerInstruction
+	}
 	if len(attachmentPages(in.Chat.Attachments)) > 0 {
 		instructions += pdfQuoteAnswerInstruction
 	}
@@ -334,6 +356,8 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 	current := toolCompletionMessage{Role: "user", Content: a.conversationInput(in, initial)}
 	if !req.Tools {
 		a.Mode = "retrieval"
+	}
+	if !req.Tools && in.Chat.PDF == nil {
 		if a.activity != nil {
 			if err = a.activity("reading", "", "当前模型未启用工具调用，使用文字检索辅助"); err != nil {
 				return GenerateResult{}, err
@@ -363,13 +387,18 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		tools = documentAPITools(a.canViewPages)
 	}
 	saved, sent := a.prepareQuoteContext(in.Chat, messages, current, tools)
+	sent.PDF = in.Chat.PDF
 	messages = append(messages, sent)
 	a.conversationEvents = append(a.conversationEvents, saved)
 	window := nativeConversation{Messages: messages, ConnectionKey: key, ScopeRevision: a.corpus.Revision}
 	result, err := runNativeLoop(ctx, nativeLoopRequest{Snapshot: nativeSnapshot(c, req), Input: in, Window: window, Tools: documentToolset{a}}, emit)
 	if err != nil {
+		if in.Chat.PDF != nil {
+			err = nativePDFRequestError(err)
+		}
 		return GenerateResult{}, err
 	}
+	detachNativePDF(result.Window.Messages)
 	if saved.Content != sent.Content {
 		// Keep the quote and its page excerpts in session history without
 		// resending the complete paper in subsequent turns.

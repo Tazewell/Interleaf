@@ -37,6 +37,8 @@ type chatInput struct {
 	nativeConversation   *documentConversation
 	nativeProvider       string
 	SessionID            string
+	documentType         string
+	PDF                  *nativePDFInput
 	server               *Server
 	ReadingLocation      json.RawMessage
 	Attachments          []ImageAttachment

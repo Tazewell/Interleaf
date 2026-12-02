@@ -4,19 +4,31 @@ import (
 	"encoding/base64"
 )
 
-// Store only page references. Rehydrate image bytes at the provider boundary,
-// not in SQLite, usage logs, compact prompts or the public chat transcript.
+const nativePDFDataURLPrefix = "data:application/pdf;base64,"
+
+// Materialize binary attachments only in the provider wire copy. The original
+// messages keep their text and image references for history and compaction.
 func pageImageMessages(req completionRequest, messages []toolCompletionMessage) ([]toolCompletionMessage, error) {
 	wire := append([]toolCompletionMessage(nil), messages...)
 	bytes := 0
 	for i, m := range wire {
-		if len(m.PageImages) == 0 && len(m.NativeImages) == 0 {
+		hasImages := len(m.PageImages) > 0 || len(m.NativeImages) > 0
+		if !hasImages && m.PDF == nil {
 			continue
 		}
-		if !req.Vision || (len(m.PageImages) > 0 && req.PageImageData == nil) || (len(m.NativeImages) > 0 && req.NativeImageData == nil) {
+		if hasImages && (!req.Vision || (len(m.PageImages) > 0 && req.PageImageData == nil) || (len(m.NativeImages) > 0 && req.NativeImageData == nil)) {
 			return nil, generationError(ErrorCapability, "当前聊天模型未通过图片能力检测，请使用支持读图的模型")
 		}
-		parts := []any{map[string]any{"type": "text", "text": m.Content}}
+		parts := []map[string]any{{"type": "text", "text": m.Content}}
+		if m.PDF != nil {
+			if m.Role != "user" || m.PDF.Name == "" || len(m.PDF.Data) == 0 {
+				return nil, generationError(ErrorProtocol, "原始 PDF 附件无效")
+			}
+			parts = append(parts, map[string]any{"type": "file", "file": map[string]any{
+				"filename":  m.PDF.Name,
+				"file_data": nativePDFDataURLPrefix + base64.StdEncoding.EncodeToString(m.PDF.Data),
+			}})
+		}
 		for _, page := range m.PageImages {
 			data, err := req.PageImageData(page)
 			if err != nil {
@@ -26,7 +38,7 @@ func pageImageMessages(req completionRequest, messages []toolCompletionMessage) 
 			if bytes > 32<<20 {
 				return nil, generationError(ErrorLimit, "当前对话图片超过传输上限，请整理上下文后重试")
 			}
-			parts = append(parts, map[string]any{"type": "text", "text": "[" + page.SourceID + "] " + pageEvidence(page).Text}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": imageData(data), "detail": "high"}})
+			parts = append(parts, map[string]any{"type": "text", "text": "[" + page.SourceID + "] " + pageEvidence(page).Text}, map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageData(data), "detail": "high"}})
 		}
 		for _, im := range m.NativeImages {
 			data, err := req.NativeImageData(im)
@@ -44,10 +56,11 @@ func pageImageMessages(req completionRequest, messages []toolCompletionMessage) 
 			if mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" {
 				return nil, generationError(ErrorProtocol, "图片格式无效")
 			}
-			parts = append(parts, map[string]any{"type": "text", "text": "[" + im.SourceID + "] " + im.Label}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), "detail": "high"}})
+			parts = append(parts, map[string]any{"type": "text", "text": "[" + im.SourceID + "] " + im.Label}, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), "detail": "high"}})
 		}
 		wire[i].NativeImages = nil
 		wire[i].PageImages = nil
+		wire[i].PDF = nil
 		wire[i].Content = parts
 	}
 	return wire, nil

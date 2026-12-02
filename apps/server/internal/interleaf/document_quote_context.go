@@ -171,7 +171,9 @@ func (a *documentAgent) prepareQuoteContext(chat *chatInput, messages []toolComp
 		return saved, sent
 	}
 	c.QuoteRevision = a.corpus.Revision
-	if a.corpus.Coverage.Status != "ready" {
+	// PDF conversations use the original file attachment on the opening turn.
+	// Keep the extracted-text supplement for other document formats.
+	if chat.documentType == "pdf" || a.corpus.Coverage.Status != "ready" {
 		return saved, sent
 	}
 	indices, _ := documentReadIndices(a.corpus, documentReadRequest{Full: true})
