@@ -21,6 +21,9 @@ type ImageAttachment struct {
 	Label   string `json:"label"`
 	Caption string `json:"caption,omitempty"`
 	Kind    string `json:"kind,omitempty"`
+
+	// Nearest parser prose for this request, matched against the citation index.
+	quoteNearby []PDFBlock
 }
 
 type chatImage struct {
@@ -37,7 +40,11 @@ func (s *Server) readBlockImage(documentID, blockID string) (PDFBlock, []byte, e
 	if err != nil {
 		return PDFBlock{}, nil, errors.New("图片索引不可用")
 	}
-	for _, block := range layout.Blocks {
+	return s.readIndexedBlockImage(documentID, blockID, layout.Blocks)
+}
+
+func (s *Server) readIndexedBlockImage(documentID, blockID string, blocks []PDFBlock) (PDFBlock, []byte, error) {
+	for _, block := range blocks {
 		if block.ID != blockID || block.Image == "" {
 			continue
 		}
@@ -66,7 +73,7 @@ func (s *Server) readBlockImage(documentID, blockID string) (PDFBlock, []byte, e
 
 // The capability-authenticated preview passes a nil session. Chat input and
 // history replays must always supply their session, even for a legacy request.
-func (s *Server) readChatImage(ctx context.Context, documentID, imageID string, sessionID *string) (chatImage, error) {
+func (s *Server) readChatImage(ctx context.Context, documentID, imageID string, sessionID *string, layout *layoutManifest) (chatImage, error) {
 	if chatImageUploadID.MatchString(imageID) {
 		image := chatImage{attachment: ImageAttachment{ID: imageID, Kind: "upload"}}
 		if err := s.Store.DB.QueryRowContext(ctx, `SELECT i.label,i.data FROM chat_images i JOIN chat_sessions c ON c.id=i.session_id
@@ -75,7 +82,14 @@ func (s *Server) readChatImage(ctx context.Context, documentID, imageID string, 
 		}
 		return image, nil
 	}
-	block, data, err := s.readBlockImage(documentID, imageID)
+	var block PDFBlock
+	var data []byte
+	var err error
+	if layout != nil && blockIDPattern.MatchString(imageID) {
+		block, data, err = s.readIndexedBlockImage(documentID, imageID, layout.Blocks)
+	} else {
+		block, data, err = s.readBlockImage(documentID, imageID)
+	}
 	if err != nil {
 		return chatImage{}, err
 	}
@@ -83,7 +97,7 @@ func (s *Server) readChatImage(ctx context.Context, documentID, imageID string, 
 }
 
 func (s *Server) serveChatImage(w http.ResponseWriter, r *http.Request, documentID, imageID string) {
-	image, err := s.readChatImage(r.Context(), documentID, imageID, nil)
+	image, err := s.readChatImage(r.Context(), documentID, imageID, nil, nil)
 	if err != nil {
 		fail(w, 404, err.Error())
 		return
@@ -109,8 +123,15 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	images := [][]byte{}
 	attachments := []ImageAttachment{}
 	var attachmentGeneration uint64
+	var layout *layoutManifest
 	if slices.ContainsFunc(ids, blockIDPattern.MatchString) {
 		attachmentGeneration = s.parserGeneration(documentID)
+		current, err := s.readLayout(documentID)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "图片索引不可用")
+			return
+		}
+		layout = &current
 	}
 	seen := map[string]bool{}
 	size := 0
@@ -121,7 +142,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 			continue
 		}
 		seen[id] = true
-		image, err := s.readChatImage(r.Context(), documentID, id, &sessionID)
+		image, err := s.readChatImage(r.Context(), documentID, id, &sessionID, layout)
 		if err != nil {
 			fail(w, 400, err.Error())
 			return
@@ -132,10 +153,12 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 			return
 		}
 		images = append(images, image.data)
-		attachments = append(attachments, image.attachment)
-		if image.attachment.Page > 0 {
-			fmt.Fprintf(&descriptions, "\n附件 %d · 第 %d 页 · %s\n%s\n%s\n", len(images), image.attachment.Page, image.attachment.Label, image.attachment.Caption, image.text)
+		if image.attachment.Page > 0 && layout != nil {
+			quote := locatePDFQuote(*layout, id)
+			image.attachment.quoteNearby = quote.Nearby
+			appendPDFQuoteDescription(&descriptions, len(images), image, quote)
 		}
+		attachments = append(attachments, image.attachment)
 	}
 	role := taskChat
 	if len(images) > 0 {
@@ -177,6 +200,35 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	}
 	chat := &chatInput{server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: question, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: readingLocation, Attachments: user.Attachments, attachmentGeneration: attachmentGeneration}
 	s.streamChat(ctx, cancel, w, documentID, service, AIInput{Prompt: question, Images: images, Chat: chat})
+}
+
+func appendPDFQuoteDescription(out *strings.Builder, index int, image chatImage, quote pdfQuoteLocation) {
+	label := image.attachment.Label
+	switch label {
+	case "image", "chart":
+		label = "图"
+	case "table":
+		label = "表"
+	case "display_formula", "inline_formula":
+		label = "公式"
+	}
+	if quote.Number != "" {
+		if label == "公式" {
+			label += " (" + quote.Number + ")"
+		} else {
+			label += " " + quote.Number
+		}
+	}
+	fmt.Fprintf(out, "\n附件 %d · PDF 第 %d 页 · %s\n", index, image.attachment.Page, label)
+	if quote.Section != "" {
+		fmt.Fprintf(out, "所属章节：%s\n", quote.Section)
+	}
+	if image.attachment.Caption != "" {
+		fmt.Fprintf(out, "图注或表题：%s\n", image.attachment.Caption)
+	}
+	if image.text != "" {
+		fmt.Fprintf(out, "附件文字（自动提取）：%s\n", documentExcerpt(image.text, 1600))
+	}
 }
 
 // Called under aiMu: only the unanswered tail may be reused. Never delete a

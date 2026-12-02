@@ -32,6 +32,18 @@ func TestDocumentQuoteContextSeedsOnceAcrossModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	layout.Blocks[0].Label = "display_formula"
+	layout.Blocks[0].Bounds.X, layout.Blocks[0].Bounds.Y = .2, .45
+	layout.Blocks[0].Bounds.Width, layout.Blocks[0].Bounds.Height = .34, .08
+	section := PDFBlock{ID: "p1-b3", Page: 1, Label: "paragraph_title", Text: "3.2. Calibration"}
+	section.Bounds.X, section.Bounds.Y = .15, .18
+	section.Bounds.Width, section.Bounds.Height = .6, .04
+	before := PDFBlock{ID: "p1-b4", Page: 1, Label: "text", Text: "We minimize the weighted response residual."}
+	before.Bounds.X, before.Bounds.Y = .15, .28
+	before.Bounds.Width, before.Bounds.Height = .7, .07
+	number := PDFBlock{ID: "p1-b5", Page: 1, Label: "formula_number", Text: "(1)"}
+	number.Bounds.X, number.Bounds.Y = .67, .47
+	number.Bounds.Width, number.Bounds.Height = .04, .03
+	layout.Blocks = append(append([]PDFBlock{section, before}, layout.Blocks...), number)
 	pages := []string{
 		quotedPage,
 		"The reader's current viewport describes the experimental setup.",
@@ -152,6 +164,16 @@ func TestDocumentQuoteContextSeedsOnceAcrossModels(t *testing.T) {
 	if !strings.Contains(first, quotedPage) {
 		t.Error("first quote lacked text from the attached formula's page")
 	}
+	for _, expected := range []string{
+		"附件 1 · PDF 第 1 页 · 公式 (1)",
+		"所属章节：3.2. Calibration",
+		before.Text,
+		"直接解释用户所问的内容",
+	} {
+		if !strings.Contains(first, expected) {
+			t.Errorf("first quote lacked %q", expected)
+		}
+	}
 	if !strings.Contains(first, lastPage) {
 		t.Error("first quote lacked text from the far end of the paper")
 	}
@@ -186,6 +208,9 @@ func TestDocumentQuoteContextSeedsOnceAcrossModels(t *testing.T) {
 	again := wire(t, quote(t, session, id()), "vision-model", "completed")
 	if !strings.Contains(again, quotedPage) {
 		t.Error("second quote lacked its page independently of the reader viewport")
+	}
+	if !strings.Contains(again, "附件 1 · PDF 第 1 页 · 公式 (1)") {
+		t.Error("second quote did not carry its own explicit location")
 	}
 	if strings.Contains(again, lastPage) {
 		t.Error("switching models allowed the same session to resend full paper text")
@@ -242,5 +267,42 @@ func TestDocumentQuoteContextKeepsQuotedPageWhenFullTextCannotFit(t *testing.T) 
 				t.Fatalf("unexpected evidence: %+v", agent.Evidence)
 			}
 		})
+	}
+}
+
+func TestDocumentQuoteContextKeepsNearbyProseOnRepeatedQuotesInLongChats(t *testing.T) {
+	const nearby = "Rho is the normalized residual immediately after the equation."
+	longBlock := PDFBlock{ID: "p1-b1", Page: 1, Text: strings.Repeat("远", 1200)}
+	longBlock.Bounds.X = .15
+	nearBlock := PDFBlock{ID: "p1-b3", Page: 1, Text: nearby}
+	nearBlock.Bounds.X = .20
+	agent := &documentAgent{
+		contextTokens: 8192,
+		conversation:  &documentConversation{SeenSources: map[string]bool{}},
+		corpus: &documentCorpus{
+			Revision: "current",
+			Coverage: corpusCoverage{Status: "partial"},
+			Passages: []documentPassage{
+				{ID: longBlock.ID, Text: longBlock.Text, Location: json.RawMessage(jsonText(pdfBlockPassageLocation(longBlock)))},
+				{ID: nearBlock.ID, Text: nearBlock.Text, Location: json.RawMessage(jsonText(pdfBlockPassageLocation(nearBlock)))},
+			},
+		},
+	}
+	messages := []toolCompletionMessage{
+		{Role: "system", Content: "Answer from the evidence."},
+		{Role: "user", Content: strings.Repeat("Old context. ", 3000)},
+		{Role: "assistant", Content: "Previous answer."},
+	}
+	question := toolCompletionMessage{Role: "user", Content: "Explain the equation."}
+	chat := &chatInput{Attachments: []ImageAttachment{{Page: 1, quoteNearby: []PDFBlock{longBlock, nearBlock}}}}
+	for range 2 {
+		agent.turnRead = map[string]bool{}
+		saved, _ := agent.prepareQuoteContext(chat, messages, question, nil)
+		if !strings.Contains(saved.Content.(string), nearby) || strings.Contains(saved.Content.(string), longBlock.Text) {
+			t.Fatalf("the current quote must keep nearby prose within its budget: %s", saved.Content)
+		}
+		if messages[1].Role != "user" || !strings.HasPrefix(messages[1].Content.(string), "Old context.") {
+			t.Fatal("quote preparation overwrote existing history")
+		}
 	}
 }

@@ -95,7 +95,7 @@ func runNativeLoop(ctx context.Context, in nativeLoopRequest, emit func(Provider
 					if err := ctx.Err(); err != nil {
 						return nil, err
 					}
-					stored, err := chat.server.readChatImage(ctx, chat.DocumentID, attachment.ID, &chat.SessionID)
+					stored, err := chat.server.readChatImage(ctx, chat.DocumentID, attachment.ID, &chat.SessionID, nil)
 					if err == nil && "attachment:"+sourceKey(string(stored.data)) == image.SourceID {
 						return stored.data, nil
 					}

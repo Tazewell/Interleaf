@@ -274,6 +274,10 @@ func (s *Server) corpusWorker(ctx context.Context) {
 		finish()
 	}
 }
+func pdfBlockPassageLocation(block PDFBlock) map[string]any {
+	return map[string]any{"type": "pdf", "page": block.Page, "rects": []any{block.Bounds}}
+}
+
 func addCorpusPassage(c *documentCorpus, section, label, text string, location any, precision string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -482,7 +486,7 @@ func (s *Server) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) e
 					if b.Image != "" {
 						complexText = true
 					}
-					addCorpusPassage(c, section, label, b.Text, map[string]any{"type": "pdf", "page": number, "rects": []any{b.Bounds}}, "block")
+					addCorpusPassage(c, section, label, b.Text, pdfBlockPassageLocation(b), "block")
 				}
 			}
 		}

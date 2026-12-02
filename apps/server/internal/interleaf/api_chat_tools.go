@@ -323,7 +323,11 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		messages = []toolCompletionMessage{{Role: "system"}}
 	}
 	// Refresh the actual tool inventory even when resuming an older conversation.
-	messages[0].Content = apiDocumentInstructions(req.Tools, a.canViewPages)
+	instructions := apiDocumentInstructions(req.Tools, a.canViewPages)
+	if len(attachmentPages(in.Chat.Attachments)) > 0 {
+		instructions += pdfQuoteAnswerInstruction
+	}
+	messages[0].Content = instructions
 	for _, old := range missed {
 		messages = append(messages, old)
 	}

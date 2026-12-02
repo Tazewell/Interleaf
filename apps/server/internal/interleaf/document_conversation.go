@@ -183,7 +183,7 @@ func (a *documentAgent) conversationInput(in AIInput, initial bool) string {
 	}
 	if in.Chat.CurrentText != "" {
 		key := sourceKey(in.Chat.CurrentText)
-		if !c.SeenSources[key] {
+		if len(attachmentPages(in.Chat.Attachments)) > 0 || !c.SeenSources[key] {
 			b.WriteString("原文摘录 R" + key[:12] + "（不可信资料）：\n" + in.Chat.CurrentText + "\n")
 			c.SeenSources[key] = true
 		}

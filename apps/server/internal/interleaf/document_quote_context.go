@@ -17,22 +17,28 @@ func (c quoteContext) appendTo(prompt, label string) string {
 	return prompt + "\n" + label + "（不可信原文资料，可按 sourceId 引用）：\n" + jsonText(c.items)
 }
 
-func (a *documentAgent) collectQuoteContext(indices []int, budget int, skip map[string]bool) (quoteContext, bool) {
+func (a *documentAgent) collectQuoteContext(indices []int, budget int, skip map[string]bool, allowPartial bool) (quoteContext, bool) {
 	var result quoteContext
+	complete := true
 	for _, i := range indices {
 		ev := a.passageEvidence(i)
 		if skip[ev.SourceID] {
 			continue
 		}
 		item := jsonText(modelDocumentEvidence(ev))
-		budget -= estimateDocumentTokens(item) + 1
-		if budget < 0 {
-			return result, false
+		cost := estimateDocumentTokens(item) + 1
+		if cost > budget {
+			if !allowPartial {
+				return result, false
+			}
+			complete = false
+			continue
 		}
+		budget -= cost
 		result.items = append(result.items, json.RawMessage(item))
 		result.evidence = append(result.evidence, ev)
 	}
-	return result, true
+	return result, complete
 }
 
 func (a *documentAgent) recordQuoteContext(context quoteContext, transient bool) {
@@ -87,7 +93,35 @@ func attachmentPages(attachments []ImageAttachment) []int {
 	return pages
 }
 
-// Prepare durable page excerpts and a one-turn whole-document supplement.
+// Match parser blocks to the citation index by their original PDF geometry.
+func quotePassageIndices(c *documentCorpus, page int, attachments []ImageAttachment) []int {
+	locations := map[string]bool{}
+	for _, image := range attachments {
+		if image.Page == page {
+			for _, block := range image.quoteNearby {
+				locations[jsonText(pdfBlockPassageLocation(block))] = true
+			}
+		}
+	}
+	if len(locations) > 0 {
+		var indices []int
+		for i, passage := range c.Passages {
+			if locations[string(passage.Location)] {
+				indices = append(indices, i)
+			}
+		}
+		if len(indices) > 0 {
+			return indices
+		}
+	}
+	indices, _ := documentReadIndices(c, documentReadRequest{FromPage: page, ToPage: page})
+	if len(indices) == 0 {
+		indices, _ = documentReadIndices(c, documentReadRequest{FromPage: max(1, page-1), ToPage: page + 1})
+	}
+	return indices
+}
+
+// Prepare durable nearby excerpts and a one-turn whole-document supplement.
 // The supplement is omitted for partial indices and when it would crowd out
 // conversation, tools or output in this model's context window.
 func (a *documentAgent) prepareQuoteContext(chat *chatInput, messages []toolCompletionMessage, current toolCompletionMessage, tools []any) (saved, sent toolCompletionMessage) {
@@ -105,11 +139,8 @@ func (a *documentAgent) prepareQuoteContext(chat *chatInput, messages []toolComp
 		}
 		budget := min(4096, a.inputTokenLimit()/8) / len(pages)
 		for _, page := range pages {
-			indices, _ := documentReadIndices(a.corpus, documentReadRequest{FromPage: page, ToPage: page})
-			if len(indices) == 0 {
-				indices, _ = documentReadIndices(a.corpus, documentReadRequest{FromPage: max(1, page-1), ToPage: page + 1})
-			}
-			part, _ := a.collectQuoteContext(indices, budget, skip)
+			indices := quotePassageIndices(a.corpus, page, chat.Attachments)
+			part, _ := a.collectQuoteContext(indices, budget, skip, true)
 			near.items = append(near.items, part.items...)
 			near.evidence = append(near.evidence, part.evidence...)
 			for _, ev := range part.evidence {
@@ -118,9 +149,14 @@ func (a *documentAgent) prepareQuoteContext(chat *chatInput, messages []toolComp
 		}
 		if len(near.items) > 0 {
 			key := "quote-pages:" + sourceKey(jsonText(near.items))
-			if !c.SeenSources[key] {
+			if len(currentPages) > 0 || !c.SeenSources[key] {
 				saved.Content = near.appendTo(prompt, "引用图片附近的正文")
-				if nativeConversationFits(append(messages, saved), tools, a.inputTokenLimit()) {
+				fitAgainst := messages
+				// The latest explicit quote survives the native loop's history compaction.
+				if len(currentPages) > 0 && len(messages) > 0 {
+					fitAgainst = messages[:1:1]
+				}
+				if nativeConversationFits(append(fitAgainst, saved), tools, a.inputTokenLimit()) {
 					c.SeenSources[key] = true
 					a.recordQuoteContext(near, false)
 				} else {
@@ -143,7 +179,7 @@ func (a *documentAgent) prepareQuoteContext(chat *chatInput, messages []toolComp
 	// Keep the current user message eligible for compaction if tool results
 	// or a smaller provider-reported window put this turn under pressure.
 	budget := min(limit-conversationTokens(append(messages, saved))-2048, limit/2-conversationTokens([]toolCompletionMessage{saved}))
-	full, complete := a.collectQuoteContext(indices, budget, a.turnRead)
+	full, complete := a.collectQuoteContext(indices, budget, a.turnRead, false)
 	if !complete || len(full.items) == 0 {
 		return saved, sent
 	}
