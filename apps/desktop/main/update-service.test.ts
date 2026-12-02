@@ -84,6 +84,10 @@ const downloadWithProgress = (path: string) =>
     },
   );
 beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(null, { status: 503 })),
+  );
   vi.useFakeTimers();
   vi.setSystemTime(day * 10);
   vi.clearAllMocks();
@@ -148,6 +152,44 @@ it("offers an update on startup despite a recent check from the previous launch"
   service.stop();
   await vi.advanceTimersByTimeAsync(day * 2);
   expect(mocks.fetch).toHaveBeenCalledTimes(2);
+});
+it("offers and downloads a Windows update using only CNB", async () => {
+  vi.stubGlobal("process", { ...process, platform: "win32", arch: "x64" });
+  const cnb = "https://cnb.cool/interleaf.xinyi/interleaf-downloads/-/releases";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: `${cnb}/tag/v0.2.0` },
+        }),
+    ),
+  );
+  mocks.fetch.mockImplementation(async (url: string) => {
+    if (url !== `${cnb}/download/v0.2.0/SHA256SUMS.txt`)
+      throw new Error("Only CNB is reachable");
+    return new Response(`${"a".repeat(64)}  Interleaf-0.2.0-win-x64.exe\n`);
+  });
+  mocks.download.mockResolvedValue("C:\\test\\verified.exe");
+  const service = await startUpdateService(window);
+  stop = service.stop;
+  const checking = service.check();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(service.getOffer()?.version).toBe("0.2.0");
+  answerOffer(service, true);
+  await checking;
+  expect(mocks.download).toHaveBeenCalledWith(
+    expect.objectContaining({
+      downloadURL: `${cnb}/download/v0.2.0/Interleaf-0.2.0-win-x64.exe`,
+      sha256: "a".repeat(64),
+    }),
+    expect.any(String),
+    expect.any(Function),
+    expect.any(Function),
+  );
+  expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  expect(mocks.app.quit).toHaveBeenCalledOnce();
 });
 it("replays the pending offer and rejects a stale decision before downloading", async () => {
   vi.stubGlobal("process", { ...process, platform: "win32", arch: "x64" });

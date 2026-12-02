@@ -2214,6 +2214,8 @@ export function Workspace({
                       <p className="privacy-note">
                         主动引用的文字和图片随问题发送；文档 Agent
                         按需检索、读取原文。
+                        {doc.type === "pdf" &&
+                          " 使用支持 PDF 输入的 API 模型开启新对话时，首问会将原始 PDF 发送给该模型。"}
                       </p>
                     </div>
                   }

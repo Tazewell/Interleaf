@@ -5,11 +5,15 @@ import { dirname, join } from "node:path";
 import { canUpdateInPlace, stageUpdate } from "./mac-squirrel";
 import {
   DailyUpdateChecker,
+  mirrorReleaseURL,
   type ReleaseUpdate,
   type UpdateState,
 } from "./updates";
 import { downloadUpdate, type DownloadProgress } from "./update-download";
-import type { UpdateOffer, UpdateProgress } from "../../../packages/interleaf-core/src/update-progress";
+import type {
+  UpdateOffer,
+  UpdateProgress,
+} from "../../../packages/interleaf-core/src/update-progress";
 
 export async function startUpdateService(window: BrowserWindow) {
   const directory = app.getPath("userData");
@@ -34,6 +38,8 @@ export async function startUpdateService(window: BrowserWindow) {
     arch: process.arch,
     state,
     fetch: (url, init) => net.fetch(url, init),
+    // Electron net.fetch cannot expose the un-followed redirect's Location.
+    fetchMirrorVersion: (url, init) => fetch(url, init),
     save: async (value) => {
       await mkdir(directory, { recursive: true });
       await writeFile(`${statePath}.tmp`, JSON.stringify(value), {
@@ -49,8 +55,7 @@ export async function startUpdateService(window: BrowserWindow) {
   let installer: string | undefined;
   let nextOfferId = 0;
   let pendingOffer:
-    | { offer: UpdateOffer; decide: (accepted: boolean) => void }
-    | undefined;
+    { offer: UpdateOffer; decide: (accepted: boolean) => void } | undefined;
   // NSIS kills whatever still runs from the install folder, so the installer
   // starts only after the reading flush and server shutdown have finished.
   const runInstaller = () => {
@@ -250,17 +255,18 @@ export async function startUpdateService(window: BrowserWindow) {
               }),
             });
             if (!downloading && selected.response === 0 && alive()) {
+              const releases =
+                process.platform === "win32" && process.arch === "x64"
+                  ? mirrorReleaseURL
+                  : "https://github.com/Tazewell/Interleaf/releases/latest";
               try {
-                await shell.openExternal(
-                  "https://github.com/Tazewell/Interleaf/releases/latest",
-                );
+                await shell.openExternal(releases);
               } catch {
                 if (alive())
                   await dialog.showMessageBox(window, {
                     type: "error",
                     message: "无法打开发布页",
-                    detail:
-                      "请在浏览器中访问 https://github.com/Tazewell/Interleaf/releases/latest",
+                    detail: `请在浏览器中访问 ${releases}`,
                   });
               }
             }

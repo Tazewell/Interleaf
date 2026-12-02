@@ -146,7 +146,9 @@ describe("release boundaries", () => {
     const line = `${hash}  Interleaf.dmg`;
     expect(installerChecksum(line, "Interleaf.dmg")).toBe(hash);
     expect(() => installerChecksum(line, "Other.dmg")).toThrow();
-    expect(() => installerChecksum(`${line}\n${line}`, "Interleaf.dmg")).toThrow();
+    expect(() =>
+      installerChecksum(`${line}\n${line}`, "Interleaf.dmg"),
+    ).toThrow();
   });
 });
 describe("daily scheduling", () => {
@@ -286,6 +288,87 @@ describe("public release discovery", () => {
       expect(state).toEqual({ lastAttempt: day });
     },
   );
+});
+
+describe("Windows update mirror", () => {
+  const cnb = "https://cnb.cool/interleaf.xinyi/interleaf-downloads/-";
+  const github = "https://github.com/Tazewell/Interleaf/releases";
+  const installer = "Interleaf-0.2.0-win-x64.exe";
+  const latest = (tag = "v0.2.0") =>
+    new Response(null, {
+      status: 302,
+      headers: { location: `${cnb}/releases/tag/${tag}` },
+    });
+  const checkerFor = (
+    fetch: (url: string, init: RequestInit) => Promise<Response>,
+  ) =>
+    new DailyUpdateChecker({
+      version: "0.1.0",
+      platform: "win32",
+      arch: "x64",
+      state: {},
+      save: async () => {},
+      fetch,
+    });
+
+  it("finds an update and its checksum without contacting GitHub", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url === `${cnb}/badge/release.link`) return latest();
+      if (url === `${cnb}/releases/download/v0.2.0/SHA256SUMS.txt`)
+        return new Response(manifest);
+      throw new Error("GitHub is blocked");
+    });
+    expect(await checkerFor(fetch).check()).toEqual({
+      status: "available",
+      update: {
+        version: "0.2.0",
+        installer,
+        checksumURL: `${cnb}/releases/download/v0.2.0/SHA256SUMS.txt`,
+        downloadURL: `${cnb}/releases/download/v0.2.0/${installer}`,
+        sha256: "a".repeat(64),
+        fallbackDownloadURL: `${github}/download/v0.2.0/${installer}`,
+      },
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      `${cnb}/badge/release.link`,
+      expect.objectContaining({ redirect: "manual", credentials: "omit" }),
+    );
+  });
+
+  it("retains pending status when a new mirror release is incomplete and GitHub is blocked", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url === `${cnb}/badge/release.link`) return latest();
+      if (url.startsWith(cnb)) return new Response(null, { status: 404 });
+      throw new Error("GitHub is blocked");
+    });
+    expect(await checkerFor(fetch).check()).toEqual({ status: "pending" });
+  });
+
+  it("falls back to GitHub without trusting foreign or non-stable mirror redirects", async () => {
+    for (const target of [
+      "https://example.invalid/releases/tag/v0.3.0",
+      `${cnb}/releases/tag/v0.3.0-beta.1`,
+    ]) {
+      const fetch = vi.fn(async (url: string) => {
+        if (url === `${cnb}/badge/release.link`)
+          return new Response(null, {
+            status: 302,
+            headers: { location: target },
+          });
+        if (url === `${github}/latest`) return Response.json(release());
+        if (url === `${github}/download/v0.2.0/SHA256SUMS.txt`)
+          return new Response(manifest);
+        throw new Error("Unexpected request");
+      });
+      expect(await checkerFor(fetch).check()).toMatchObject({
+        status: "available",
+        update: { downloadURL: `${github}/download/v0.2.0/${installer}` },
+      });
+      expect(fetch).toHaveBeenCalledTimes(3);
+    }
+  });
 });
 
 describe("update check failures", () => {

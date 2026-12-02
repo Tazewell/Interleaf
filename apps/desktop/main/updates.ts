@@ -1,4 +1,8 @@
 const releaseURL = "https://github.com/Tazewell/Interleaf/releases";
+export const mirrorReleaseURL =
+  "https://cnb.cool/interleaf.xinyi/interleaf-downloads/-/releases";
+const mirrorBadgeLink =
+  "https://cnb.cool/interleaf.xinyi/interleaf-downloads/-/badge/release.link";
 export const day = 24 * 60 * 60 * 1000;
 export const retryDelay = 60 * 60 * 1000;
 
@@ -11,6 +15,8 @@ export interface ReleaseUpdate {
   installer: string;
   downloadURL: string;
   checksumURL: string;
+  sha256?: string;
+  fallbackDownloadURL?: string;
   // macOS app archive for Squirrel.Mac in-place updates. Older releases lack it.
   archive?: { installer: string; downloadURL: string };
 }
@@ -60,6 +66,7 @@ export function selectRelease(
   platform: string,
   arch: string,
   checksums = "",
+  releases = releaseURL,
 ): UpdateResult {
   const release = record(value);
   if (release.draft === true || release.prerelease === true)
@@ -81,7 +88,7 @@ export function selectRelease(
       throw new Error("更新校验清单无效或重复");
     files.add(match[2]);
   }
-  const assetURL = (name: string) => `${releaseURL}/download/${tag}/${name}`;
+  const assetURL = (name: string) => `${releases}/download/${tag}/${name}`;
   // CI uploads the manifest last. A missing platform is not a completed check.
   if (!files.has(installer)) return { status: "pending" };
   const downloadURL = assetURL(installer);
@@ -165,6 +172,10 @@ export class DailyUpdateChecker {
       arch: string;
       state: UpdateState;
       fetch: (url: string, init: RequestInit) => Promise<Response>;
+      fetchMirrorVersion?: (
+        url: string,
+        init: RequestInit,
+      ) => Promise<Response>;
       save: (state: UpdateState) => Promise<void>;
       now?: () => number;
     },
@@ -180,10 +191,84 @@ export class DailyUpdateChecker {
     return this.running;
   }
   private async perform(): Promise<UpdateResult> {
-    const { state, fetch: request, save } = this.options;
+    const { state, save } = this.options;
     const now = this.options.now?.() ?? Date.now();
     state.lastAttempt = now;
     await save({ ...state });
+    const result = await this.checkLatest();
+    if (result.status !== "pending") {
+      state.lastChecked = now;
+      await save({ ...state });
+    }
+    return result;
+  }
+
+  private async checkLatest(): Promise<UpdateResult> {
+    const { platform, arch } = this.options;
+    if (platform !== "win32" || arch !== "x64") return this.checkGitHub();
+    const mirror = await this.checkMirror().catch(() => undefined);
+    if (mirror && mirror.status !== "pending") return mirror;
+    if (!mirror) return this.checkGitHub();
+    const github = await this.checkGitHub().catch(() => undefined);
+    return github?.status === "available" ? github : mirror;
+  }
+
+  private async checkMirror(): Promise<UpdateResult> {
+    const {
+      fetch: request,
+      fetchMirrorVersion = request,
+      version,
+      platform,
+      arch,
+    } = this.options;
+    // CNB's documented public badge link redirects directly to the latest tag.
+    const response = await fetchMirrorVersion(mirrorBadgeLink, {
+      method: "HEAD",
+      redirect: "manual",
+      credentials: "omit",
+      signal: AbortSignal.timeout(8_000),
+    });
+    const location = response.headers.get("location");
+    if (response.status < 300 || response.status >= 400 || !location)
+      throw new Error("无法读取 CNB 更新版本");
+    const target = new URL(location, mirrorBadgeLink).href;
+    const prefix = `${mirrorReleaseURL}/tag/`;
+    if (!target.startsWith(prefix)) throw new Error("CNB 更新地址无效");
+    const tag = target.slice(prefix.length);
+    const release = { tag_name: tag };
+    const selected = selectRelease(release, version, platform, arch);
+    if (selected.status !== "pending") return selected;
+
+    const manifest = await request(
+      `${mirrorReleaseURL}/download/${tag}/SHA256SUMS.txt`,
+      {
+        signal: AbortSignal.timeout(8_000),
+        redirect: "follow",
+        credentials: "omit",
+      },
+    );
+    if (manifest.status === 404) return selected;
+    if (!manifest.ok)
+      throw new Error(`CNB 校验清单下载失败 (${manifest.status})`);
+    const checksums = await manifest.text();
+    const result = selectRelease(
+      release,
+      version,
+      platform,
+      arch,
+      checksums,
+      mirrorReleaseURL,
+    );
+    if (result.status === "available") {
+      const { update } = result;
+      update.sha256 = installerChecksum(checksums, update.installer);
+      update.fallbackDownloadURL = `${releaseURL}/download/${tag}/${update.installer}`;
+    }
+    return result;
+  }
+
+  private async checkGitHub(): Promise<UpdateResult> {
+    const { fetch: request } = this.options;
     // Like electron-updater's public GitHub provider, use the website's JSON
     // response to avoid the anonymous REST API quota shared by an entire IP.
     const response = await request(`${releaseURL}/latest`, {
@@ -232,10 +317,6 @@ export class DailyUpdateChecker {
           );
         }
       }
-    }
-    if (result.status !== "pending") {
-      state.lastChecked = now;
-      await save({ ...state });
     }
     return result;
   }

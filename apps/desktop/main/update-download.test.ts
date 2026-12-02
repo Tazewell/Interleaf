@@ -57,3 +57,35 @@ it("removes corrupt or interrupted downloads and never returns a path", async ()
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+it("falls back to the same installer and pinned checksum after a damaged mirror response", async () => {
+  const directory = await mkdtemp(
+    join(tmpdir(), "interleaf-update-mirror-test-"),
+  );
+  const bytes = new Uint8Array(1024 * 1024 + 1).fill(42);
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const mirror = "https://cnb.cool/installer";
+  const requested: string[] = [];
+  try {
+    const path = await downloadUpdate(
+      {
+        ...update,
+        downloadURL: mirror,
+        sha256: hash,
+        fallbackDownloadURL: update.downloadURL,
+      },
+      directory,
+      async (url) => {
+        requested.push(url);
+        if (url === mirror) return new Response(new Uint8Array(bytes.length));
+        if (url === update.downloadURL) return new Response(bytes);
+        throw new Error("The pinned checksum should require no other requests");
+      },
+    );
+    expect(requested).toEqual([mirror, update.downloadURL]);
+    expect(await readFile(path)).toEqual(Buffer.from(bytes));
+    expect(await readdir(directory)).toHaveLength(1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

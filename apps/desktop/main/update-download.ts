@@ -35,23 +35,45 @@ export async function downloadUpdate(
   request: Request,
   onProgress?: DownloadProgress,
 ): Promise<string> {
+  try {
+    return await downloadFrom(update, directory, request, onProgress);
+  } catch (error) {
+    if (!update.fallbackDownloadURL) throw error;
+    return downloadFrom(
+      { ...update, downloadURL: update.fallbackDownloadURL },
+      directory,
+      request,
+      onProgress,
+    );
+  }
+}
+
+async function downloadFrom(
+  update: ReleaseUpdate,
+  directory: string,
+  request: Request,
+  onProgress?: DownloadProgress,
+): Promise<string> {
   // Only selectRelease can supply these URLs; they are never renderer-controlled.
   const options: RequestInit = {
     signal: AbortSignal.timeout(10 * 60 * 1000),
     credentials: "omit",
   };
-  const chunks: Buffer[] = [];
-  await readBody(
-    await request(update.checksumURL, options),
-    64 * 1024,
-    async (chunk) => {
-      chunks.push(Buffer.from(chunk));
-    },
-  );
-  const expected = installerChecksum(
-    Buffer.concat(chunks).toString("utf8"),
-    update.installer,
-  );
+  let expected = update.sha256;
+  if (!expected) {
+    const chunks: Buffer[] = [];
+    await readBody(
+      await request(update.checksumURL, options),
+      64 * 1024,
+      async (chunk) => {
+        chunks.push(Buffer.from(chunk));
+      },
+    );
+    expected = installerChecksum(
+      Buffer.concat(chunks).toString("utf8"),
+      update.installer,
+    );
+  }
   await mkdir(directory, { recursive: true });
   const temporary = await mkdtemp(join(directory, "interleaf-update-"));
   const path = join(temporary, update.installer);
