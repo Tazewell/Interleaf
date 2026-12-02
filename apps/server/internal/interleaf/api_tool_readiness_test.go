@@ -52,9 +52,9 @@ func TestDocumentChatWaitsForExplicitToolCapabilityCheck(t *testing.T) {
 	if err := s.writeAIConfig(c); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
+	for _, activity := range []string{"正在发送原始 PDF", "文字检索辅助"} {
 		out := conversationRequest(t, s, "api", "第二页的图讲的是什么")
-		if !strings.Contains(out.Body.String(), "event: done") || !strings.Contains(out.Body.String(), "文字检索辅助") {
+		if !strings.Contains(out.Body.String(), "event: done") || !strings.Contains(out.Body.String(), activity) {
 			t.Fatal(out.Body.String())
 		}
 	}

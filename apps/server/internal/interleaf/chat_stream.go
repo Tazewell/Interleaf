@@ -156,6 +156,11 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		_ = out.send("error", map[string]string{"error": finalErr.Error()})
 		return
 	}
+	if in.Chat != nil && in.Chat.PDF != nil {
+		if finalErr = out.send("activity", map[string]string{"phase": "reading", "message": "正在发送原始 PDF"}); finalErr != nil {
+			return
+		}
+	}
 	service.usageSink = s.processingUsageSink(documentID, "chat", requestID)
 	result, err := service.Generate(ctx, in, true, func(e ProviderEvent) error {
 		if e.Reasoning != "" {
