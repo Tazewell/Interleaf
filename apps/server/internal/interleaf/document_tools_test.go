@@ -11,6 +11,35 @@ import (
 	"testing"
 )
 
+func TestDocumentInstructionsAnswerFirstWithScopedUncertainty(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		tools        bool
+		vision       bool
+		capabilities string
+	}{
+		{"no tools", false, true, "本轮没有可调用的工具"},
+		{"text tools", true, false, "本轮实际可调用工具仅有：get_outline、search_document、read_passage"},
+		{"vision tools", true, true, "本轮实际可调用工具：get_outline、search_document、read_passage、read_pdf_pages"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			prompt := apiDocumentInstructions(test.tools, test.vision)
+			if strings.Contains(prompt, "证据缺口") || strings.Contains(prompt, "应用预先提供了哪些资料") {
+				t.Error("prompt encourages a deficit report or material inventory")
+			}
+			for _, expected := range []string{
+				"先直接回答用户的问题", "优先使用已提供且与问题相关的附件图像和原文",
+				"确实影响结论或适用范围", "在相关论述中简短说明", "不作猜测",
+				"sourceId", "[S1]", test.capabilities,
+			} {
+				if !strings.Contains(prompt, expected) {
+					t.Errorf("missing instruction %q", expected)
+				}
+			}
+		})
+	}
+}
+
 func originalDocumentFixture(t *testing.T) (*Server, *documentAgent) {
 	t.Helper()
 	s, _ := epubRangeFixture(t, nil)
